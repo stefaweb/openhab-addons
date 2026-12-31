@@ -14,6 +14,7 @@ package org.openhab.binding.melcloud.internal.home.handler;
 
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -80,6 +81,9 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
 
     private static final long TELEMETRY_POLL_INTERVAL_SECONDS = 1800;
 
+    /** How long after a command the polled state may still be outdated; covers a stale poll until the next one. */
+    private static final Duration COMMAND_SETTLE_TIME = Duration.ofSeconds(120);
+
     /**
      * Maps a schedule entry's operation mode word (matched case-insensitively) onto the integer code the write
      * endpoint expects. Covers only the three heating modes; cooling modes have no confirmed code and are rejected.
@@ -125,6 +129,8 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
     private volatile boolean capabilitiesPropertiesSet;
     /** Last value sent per channel since the last poll; see {@link #isRedundant(String, Object, boolean)}. */
     private final Map<String, Object> sentCommands = new ConcurrentHashMap<>();
+    /** Last command per channel, kept across polls because a poll may still report the state from before it. */
+    private final Map<String, RecentCommand> recentCommands = new ConcurrentHashMap<>();
 
     public MelCloudHomeAtwUnitHandler(Thing thing) {
         super(thing);
@@ -306,6 +312,7 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
 
         Object sentValue = requested;
         sentCommands.put(channelId, sentValue);
+        recentCommands.put(channelId, new RecentCommand(sentValue, Instant.now()));
         handler.getRequestPacer().schedule(() -> {
             try {
                 handler.getApiClient().controlAtwUnit(handler.getAccessToken(), config.unitId, request);
@@ -318,7 +325,9 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
 
     /**
      * Whether a command is redundant. The value the binding itself sent for the channel since the last poll takes
-     * precedence over the polled unit state, which is up to one poll interval old and does not yet reflect it.
+     * precedence over the polled unit state, which is up to one poll interval old and does not yet reflect it. A poll
+     * that ran shortly after a command may still report the previous state, so it does not make the opposite command
+     * redundant either.
      *
      * @param channelId the channel the command targets
      * @param requested the value the command asks for
@@ -326,7 +335,19 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
      */
     private boolean isRedundant(String channelId, Object requested, boolean matchesPolledState) {
         Object sent = sentCommands.get(channelId);
-        return sent != null ? sent.equals(requested) : matchesPolledState;
+        if (sent != null) {
+            return sent.equals(requested);
+        }
+        return matchesPolledState && !isOppositeOfRecentCommand(channelId, requested);
+    }
+
+    private boolean isOppositeOfRecentCommand(String channelId, Object requested) {
+        RecentCommand recent = recentCommands.get(channelId);
+        return recent != null && !recent.value().equals(requested)
+                && Duration.between(recent.sentAt(), Instant.now()).compareTo(COMMAND_SETTLE_TIME) < 0;
+    }
+
+    private record RecentCommand(Object value, Instant sentAt) {
     }
 
     @Override

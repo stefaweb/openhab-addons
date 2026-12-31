@@ -289,6 +289,27 @@ class MelCloudHomeAtwUnitHandlerTest {
     }
 
     @Test
+    void whenAPollStillReportsTheOldStateThenTheOppositeCommandIsSent() throws Exception {
+        // Arrange
+        MelCloudHomeAtwUnitHandler handler = createHandler();
+        handler.initialize();
+        handler.onAtwUnitUpdated(unitWithSettings("Power", "False"));
+        ChannelUID channelUID = new ChannelUID(handler.getThing().getUID(), CHANNEL_POWER);
+
+        // Act: the poll after the first command does not reflect it yet
+        handler.handleCommand(channelUID, OnOffType.ON);
+        handler.onAtwUnitUpdated(unitWithSettings("Power", "False"));
+        handler.handleCommand(channelUID, OnOffType.OFF);
+
+        // Assert
+        ArgumentCaptor<MelCloudHomeAtwControlRequest> captor = ArgumentCaptor
+                .forClass(MelCloudHomeAtwControlRequest.class);
+        verify(apiClient, timeout(3000).times(2)).controlAtwUnit(eq(ACCESS_TOKEN), eq(UNIT_ID), captor.capture());
+        assertEquals(Boolean.TRUE, captor.getAllValues().get(0).power);
+        assertEquals(Boolean.FALSE, captor.getAllValues().get(1).power);
+    }
+
+    @Test
     void whenCommandIsRevertedBeforeNextPollThenBothCommandsAreSent() throws Exception {
         // Arrange
         MelCloudHomeAtwUnitHandler handler = createHandler();
