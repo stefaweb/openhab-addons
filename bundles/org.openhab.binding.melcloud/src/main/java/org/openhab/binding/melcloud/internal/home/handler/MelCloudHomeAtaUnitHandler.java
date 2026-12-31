@@ -71,6 +71,8 @@ import org.slf4j.LoggerFactory;
 public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelCloudHomeAtaUnitListener {
 
     private static final long TELEMETRY_POLL_INTERVAL_SECONDS = 1800;
+    private static final long RSSI_WINDOW_SECONDS = 300;
+    private static final long RSSI_RETRY_WINDOW_SECONDS = 3600;
 
     /**
      * Maps the API's word-based operation mode onto the legacy binding's numeric codes (1 = Heat, 2 = Dry, 3 = Cool,
@@ -380,12 +382,6 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
                 () -> updateState(CHANNEL_IS_IN_ERROR, UnDefType.UNDEF));
         unit.getErrorCode().ifPresentOrElse(value -> updateState(CHANNEL_ERROR_CODE, new StringType(value)),
                 () -> updateState(CHANNEL_ERROR_CODE, UnDefType.UNDEF));
-        Integer rssi = unit.rssi;
-        if (rssi != null) {
-            updateState(CHANNEL_RSSI, new DecimalType(mapRssiToSignalStrength(rssi)));
-        } else {
-            updateState(CHANNEL_RSSI, UnDefType.UNDEF);
-        }
     }
 
     /**
@@ -467,6 +463,17 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
         track(generation, pacer.scheduleAsync(unlessStopped(generation,
                 () -> handler.getApiClient().fetchLatestOutdoorTemperature(accessToken, config.unitId, from, to))))
                 .whenComplete((temperature, error) -> publishOutdoorTemperature(generation, temperature, error));
+        // The endpoint intermittently answers without a body, so an empty result is retried once with a wider window.
+        fetchRssi(handler, accessToken, generation, to.minusSeconds(RSSI_WINDOW_SECONDS), to)
+                .thenCompose(rssi -> rssi.isPresent() ? CompletableFuture.completedFuture(rssi)
+                        : fetchRssi(handler, accessToken, generation, to.minusSeconds(RSSI_RETRY_WINDOW_SECONDS), to))
+                .whenComplete((rssi, error) -> publishRssi(generation, rssi, error));
+    }
+
+    private CompletableFuture<Optional<Integer>> fetchRssi(MelCloudHomeAccountHandler handler, String accessToken,
+            long generation, Instant from, Instant to) {
+        return track(generation, handler.getRequestPacer().scheduleAsync(unlessStopped(generation,
+                () -> handler.getApiClient().fetchLatestRssi(accessToken, config.unitId, from, to))));
     }
 
     /**
@@ -524,6 +531,26 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
         energyKwh.ifPresentOrElse(
                 kwh -> updateState(CHANNEL_ENERGY_CONSUMED, new QuantityType<>(kwh, Units.KILOWATT_HOUR)),
                 () -> updateState(CHANNEL_ENERGY_CONSUMED, UnDefType.UNDEF));
+    }
+
+    /**
+     * Publishes the paced Wi-Fi signal telemetry result.
+     *
+     * @param generation the poll round the result belongs to
+     */
+    private void publishRssi(long generation, @Nullable Optional<Integer> rssi, @Nullable Throwable error) {
+        if (isSuperseded(generation, error)) {
+            return;
+        }
+        if (rssi == null) {
+            logTelemetryFailure(error);
+            return;
+        }
+        // A missing reading does not mean the signal is lost, so the previous state is kept.
+        rssi.ifPresent(value -> {
+            updateState(CHANNEL_RSSI, new DecimalType(mapRssiToSignalStrength(value)));
+            updateState(CHANNEL_RSSI_DBM, new QuantityType<>(value, Units.DECIBEL_MILLIWATTS));
+        });
     }
 
     /**

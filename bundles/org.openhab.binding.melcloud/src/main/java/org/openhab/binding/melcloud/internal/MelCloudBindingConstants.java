@@ -103,6 +103,7 @@ public class MelCloudBindingConstants {
     public static final String CHANNEL_ENERGY_PRODUCED = "energy-produced";
     public static final String CHANNEL_COP = "cop";
     public static final String CHANNEL_RSSI = "rssi";
+    public static final String CHANNEL_RSSI_DBM = "rssi-dbm";
     public static final String CHANNEL_IS_IN_ERROR = "is-in-error";
     public static final String CHANNEL_ERROR_CODE = "error-code";
     public static final String CHANNEL_IN_STANDBY_MODE = "in-standby-mode";
