@@ -30,8 +30,13 @@ public final class MelCloudHomeSettingsParser {
     }
 
     public static Optional<String> findString(List<MelCloudHomeSetting> settings, String name) {
-        return settings.stream().filter(setting -> name.equals(setting.name)).map(setting -> setting.value)
-                .filter(value -> !value.isEmpty()).findFirst();
+        for (MelCloudHomeSetting setting : settings) {
+            String value = setting.value;
+            if (name.equals(setting.name) && value != null && !value.isEmpty()) {
+                return Optional.of(value);
+            }
+        }
+        return Optional.empty();
     }
 
     /**

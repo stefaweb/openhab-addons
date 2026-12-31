@@ -358,7 +358,7 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         }
     }
 
-    private void pollContext() {
+    void pollContext() {
         if (ataUnitListeners.isEmpty() && atwUnitListeners.isEmpty()) {
             logger.debug("No unit Things registered, skipping /context poll");
             return;
@@ -372,7 +372,6 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         }
         try {
             MelCloudHomeUserContext context = fetchUserContext();
-            onPollSucceeded();
             ataUnitListeners.forEach((unitId, listener) -> context.findAtaUnit(unitId)
                     .ifPresentOrElse(listener::onAtaUnitUpdated, () -> {
                         logger.debug("ATA unit {} not found in /context response", SensitiveDataMasker.maskId(unitId));
@@ -383,8 +382,13 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
                         logger.debug("ATW unit {} not found in /context response", SensitiveDataMasker.maskId(unitId));
                         listener.onAtwUnitMissing();
                     }));
+            onPollSucceeded();
         } catch (MelCloudCommException e) {
             onPollFailed(e);
+        } catch (RuntimeException e) {
+            // Unexpected content, e.g. an explicit null, must not escape: the scheduler would silently cancel the poll
+            // while the bridge stays online.
+            onPollFailed(new MelCloudCommException("Unexpected user context content", e));
         }
     }
 
