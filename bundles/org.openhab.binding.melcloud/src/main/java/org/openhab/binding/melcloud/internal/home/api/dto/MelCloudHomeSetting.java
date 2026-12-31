@@ -13,6 +13,7 @@
 package org.openhab.binding.melcloud.internal.home.api.dto;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 
 /**
  * One entry of a unit's {@code settings} array, as returned by {@code GET /context}.
@@ -29,5 +30,6 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 public class MelCloudHomeSetting {
 
     public String name = "";
-    public String value = "";
+    /** {@code null} if the API reports the setting without a value. */
+    public @Nullable String value = "";
 }

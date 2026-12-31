@@ -13,6 +13,7 @@
 package org.openhab.binding.melcloud.internal.home.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,6 +52,8 @@ import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.builder.BridgeBuilder;
+
+import com.google.gson.Gson;
 
 /**
  * Unit tests for {@link MelCloudHomeAccountHandler}: authentication outcomes and unit-missing notifications.
@@ -247,6 +250,29 @@ class MelCloudHomeAccountHandlerTest {
 
         // Assert
         verify(listener, timeout(5000)).onAtaUnitMissing();
+    }
+
+    @Test
+    void whenTheContextHasUnexpectedContentThenPollingContinues() throws Exception {
+        // Arrange: explicit nulls override the DTO defaults; the listener must be registered before the first poll
+        MelCloudHomeUserContext malformed = new Gson().fromJson("{\"buildings\":null}", MelCloudHomeUserContext.class);
+        assertNotNull(malformed);
+        CountDownLatch polled = new CountDownLatch(1);
+        when(authService.login("user@example.com", "secret")).thenReturn(tokenResponse());
+        when(apiClient.fetchUserContext(ACCESS_TOKEN)).thenAnswer(invocation -> {
+            polled.countDown();
+            return malformed;
+        });
+        handler.registerAtaUnitListener("unit-1", mock(MelCloudHomeAtaUnitListener.class));
+
+        // Act
+        handler.initialize();
+        assertTrue(polled.await(5, TimeUnit.SECONDS));
+
+        // Assert: repeated failures are counted like any other failed poll and finally renew the session
+        handler.pollContext();
+        handler.pollContext();
+        verify(authService, timeout(5000).times(2)).login("user@example.com", "secret");
     }
 
     @Test

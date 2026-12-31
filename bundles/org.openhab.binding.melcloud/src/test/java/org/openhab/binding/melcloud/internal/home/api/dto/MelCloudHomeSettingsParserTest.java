@@ -134,4 +134,15 @@ class MelCloudHomeSettingsParserTest {
         // Assert
         assertTrue(result.isEmpty());
     }
+
+    @Test
+    void whenValueIsNullThenFindStringReturnsEmpty() {
+        // Arrange
+        MelCloudHomeSetting setting = new MelCloudHomeSetting();
+        setting.name = "ErrorCode";
+        setting.value = null;
+
+        // Act & Assert
+        assertTrue(MelCloudHomeSettingsParser.findString(List.of(setting), "ErrorCode").isEmpty());
+    }
 }
