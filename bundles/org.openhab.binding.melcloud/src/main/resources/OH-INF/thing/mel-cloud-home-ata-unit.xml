@@ -22,10 +22,15 @@
 			<channel id="outdoor-temperature" typeId="system.outdoor-temperature"/>
 			<channel id="energy-consumed" typeId="energyConsumed-channel"/>
 			<channel id="rssi" typeId="system.signal-strength"/>
+			<channel id="rssi-dbm" typeId="rssiDbm-channel"/>
 			<channel id="is-in-error" typeId="isInError-channel"/>
 			<channel id="error-code" typeId="errorCode-channel"/>
 			<channel id="in-standby-mode" typeId="inStandbyMode-channel"/>
 		</channels>
+
+		<properties>
+			<property name="thingTypeVersion">1</property>
+		</properties>
 
 		<representation-property>unitId</representation-property>
 

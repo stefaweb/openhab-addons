@@ -531,4 +531,11 @@
 		<state readOnly="true"/>
 	</channel-type>
 
+	<channel-type id="rssiDbm-channel" advanced="true">
+		<item-type>Number:Power</item-type>
+		<label>Wi-Fi Signal</label>
+		<description>Received Wi-Fi signal strength in dBm</description>
+		<state readOnly="true" pattern="%d dBm"/>
+	</channel-type>
+
 </thing:thing-descriptions>

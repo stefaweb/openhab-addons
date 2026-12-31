@@ -83,6 +83,8 @@ public class MelCloudHomeApiClient {
             + "/monitor/atwcloudschedule/%s/enabled";
     private static final String ATW_SCHEDULE_DELETE_URL_TEMPLATE = BFF_BASE_URL + "/monitor/atwcloudschedule/%s/%s";
     private static final String TELEMETRY_ENERGY_URL_TEMPLATE = BFF_BASE_URL + "/telemetry/telemetry/energy/%s";
+    private static final String TELEMETRY_RSSI_URL_TEMPLATE = BFF_BASE_URL
+            + "/telemetry/telemetry/actual/%s?from=%s&to=%s&measure=rssi";
     private static final String TRENDSUMMARY_URL = BFF_BASE_URL + "/report/v1/trendsummary";
 
     // The WebSocket credential ("hash") is issued by a fixed AWS Lambda Function URL, not the mobile BFF itself, and
@@ -260,6 +262,32 @@ public class MelCloudHomeApiClient {
         List<MelCloudHomeTrendSummaryReport> reports = parseJsonList(body);
         return reports.stream().flatMap(report -> report.getLatestOutdoorTemperature().stream())
                 .reduce((first, second) -> second);
+    }
+
+    /**
+     * Fetches the latest Wi-Fi signal strength from the {@code rssi} telemetry series. The {@code rssi} field of the
+     * {@code /context} response is not used for ATA units, because it was observed to stay at -30 regardless of the
+     * actual signal.
+     *
+     * <p>
+     * The response stops at the end of the hour {@code from} falls in, so a short window yields the freshest reading.
+     *
+     * @return the latest signal strength in dBm, if any was reported
+     * @throws MelCloudCommException if the request fails or the response cannot be parsed
+     */
+    public Optional<Integer> fetchLatestRssi(String accessToken, String unitId, Instant from, Instant to)
+            throws MelCloudCommException {
+        String body = get(TELEMETRY_RSSI_URL_TEMPLATE.formatted(unitId, urlEncode(from), urlEncode(to)), accessToken);
+        if (body.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<MelCloudHomeMeasureValue> sample = parseJson(body, MelCloudHomeTelemetryResponse.class,
+                "rssi telemetry response").getLatestSample();
+        try {
+            return sample.map(latest -> (int) Math.round(Double.parseDouble(latest.value)));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
     }
 
     /**

@@ -37,6 +37,7 @@ import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHA
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_OUTDOOR_TEMPERATURE;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_POWER;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_RSSI;
+import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_RSSI_DBM;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.PROPERTY_ATA_HAS_ENERGY_CONSUMED_METER;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.PROPERTY_ATA_HAS_HALF_DEGREE_INCREMENTS;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.PROPERTY_ATA_HAS_STANDBY;
@@ -632,18 +633,31 @@ class MelCloudHomeAtaUnitHandlerTest {
     }
 
     @Test
-    void whenRssiIsNullThenChannelIsUpdatedWithUndef() {
+    void whenRssiTelemetryReturnsAValueThenBothSignalChannelsAreUpdated() throws Exception {
         // Arrange
+        when(apiClient.fetchLatestRssi(eq(ACCESS_TOKEN), eq(UNIT_ID), any(), any())).thenReturn(Optional.of(-65));
         MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
-        handler.initialize();
-        MelCloudHomeAtaUnit unit = unitWithSettings("Power", "True");
-        unit.rssi = null;
 
         // Act
-        handler.onAtaUnitUpdated(unit);
+        handler.initialize();
 
         // Assert
-        assertEquals(UnDefType.UNDEF, callback.getState(CHANNEL_RSSI));
+        assertEquals(new QuantityType<>(-65, Units.DECIBEL_MILLIWATTS), callback.getState(CHANNEL_RSSI_DBM));
+        assertEquals(new DecimalType(3), callback.getState(CHANNEL_RSSI));
+    }
+
+    @Test
+    void whenTheFirstRssiReadingIsMissingThenItIsFetchedOnceMore() throws Exception {
+        // Arrange
+        when(apiClient.fetchLatestRssi(eq(ACCESS_TOKEN), eq(UNIT_ID), any(), any())).thenReturn(Optional.empty(),
+                Optional.of(-65));
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        assertEquals(new QuantityType<>(-65, Units.DECIBEL_MILLIWATTS), callback.getState(CHANNEL_RSSI_DBM));
     }
 
     @Test
@@ -698,9 +712,9 @@ class MelCloudHomeAtaUnitHandlerTest {
 
     @Test
     void whenTheUnitIsDisposedWhileTelemetryIsQueuedThenTheQueuedCallsAreSkipped() throws Exception {
-        // Arrange: a pacer that queues the paced calls, so both are still pending when the unit stops
+        // Arrange: a pacer that queues the paced calls, so all are still pending when the unit stops
         List<Runnable> queuedCalls = new CopyOnWriteArrayList<>();
-        CountDownLatch queued = new CountDownLatch(2);
+        CountDownLatch queued = new CountDownLatch(3);
         MelCloudHomeRequestPacer deferringPacer = new MelCloudHomeRequestPacer(
                 Executors.newSingleThreadScheduledExecutor()) {
             @Override
@@ -712,7 +726,7 @@ class MelCloudHomeAtaUnitHandlerTest {
         when(accountHandler.getRequestPacer()).thenReturn(deferringPacer);
         MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
         handler.initialize();
-        assertTrue(queued.await(5, TimeUnit.SECONDS), "both telemetry calls should be queued");
+        assertTrue(queued.await(5, TimeUnit.SECONDS), "all telemetry calls should be queued");
 
         // Act: stopping the poll must drop the queued calls instead of letting them run later
         handler.dispose();
@@ -721,13 +735,14 @@ class MelCloudHomeAtaUnitHandlerTest {
         // Assert
         verify(apiClient, never()).fetchLatestEnergyKwh(any(), any(), any(), any(), any());
         verify(apiClient, never()).fetchLatestOutdoorTemperature(any(), any(), any(), any());
+        verify(apiClient, never()).fetchLatestRssi(any(), any(), any(), any());
     }
 
     @Test
     void whenTheBridgeGoesOfflineWhileTelemetryIsQueuedThenNothingIsPublished() throws Exception {
-        // Arrange: a pacer that queues the paced calls, so both are still pending when the bridge drops
+        // Arrange: a pacer that queues the paced calls, so all are still pending when the bridge drops
         List<Runnable> queuedCalls = new CopyOnWriteArrayList<>();
-        CountDownLatch queued = new CountDownLatch(2);
+        CountDownLatch queued = new CountDownLatch(3);
         MelCloudHomeRequestPacer deferringPacer = new MelCloudHomeRequestPacer(
                 Executors.newSingleThreadScheduledExecutor()) {
             @Override
@@ -739,7 +754,7 @@ class MelCloudHomeAtaUnitHandlerTest {
         when(accountHandler.getRequestPacer()).thenReturn(deferringPacer);
         MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
         handler.initialize();
-        assertTrue(queued.await(5, TimeUnit.SECONDS), "both telemetry calls should be queued");
+        assertTrue(queued.await(5, TimeUnit.SECONDS), "all telemetry calls should be queued");
         callback.clear();
 
         // Act: the bridge dropping must drop the queued calls instead of letting them publish later
@@ -749,6 +764,7 @@ class MelCloudHomeAtaUnitHandlerTest {
         // Assert
         verify(apiClient, never()).fetchLatestEnergyKwh(any(), any(), any(), any(), any());
         verify(apiClient, never()).fetchLatestOutdoorTemperature(any(), any(), any(), any());
+        verify(apiClient, never()).fetchLatestRssi(any(), any(), any(), any());
         assertFalse(callback.stateMap.containsKey(CHANNEL_ENERGY_CONSUMED));
     }
 

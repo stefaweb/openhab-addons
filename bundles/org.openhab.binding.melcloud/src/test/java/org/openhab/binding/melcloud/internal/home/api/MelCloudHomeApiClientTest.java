@@ -233,6 +233,24 @@ class MelCloudHomeApiClientTest {
                 Instant.EPOCH, Instant.now(), "unknown_measure"));
     }
 
+    @Test
+    void whenRssiTelemetryIsAvailableThenFetchLatestRssiReturnsTheLatestSample() throws MelCloudCommException {
+        // Arrange
+        mockGetResponse(energyResponse("rssi", currentHour(), "-65.0"));
+
+        // Act & Assert
+        assertEquals(Optional.of(-65), client.fetchLatestRssi(ACCESS_TOKEN, UNIT_ID, Instant.EPOCH, Instant.now()));
+    }
+
+    @Test
+    void whenNoRssiTelemetryIsAvailableThenFetchLatestRssiReturnsEmpty() throws MelCloudCommException {
+        // Arrange
+        mockGetResponse("");
+
+        // Act & Assert
+        assertTrue(client.fetchLatestRssi(ACCESS_TOKEN, UNIT_ID, Instant.EPOCH, Instant.now()).isEmpty());
+    }
+
     private static String energyResponse(String measure, String time, String value) {
         return "{\"measureData\":[{\"type\":\"" + measure + "\",\"values\":[{\"time\":\"" + time + "\",\"value\":\""
                 + value + "\"}]}]}";
