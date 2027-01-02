@@ -366,6 +366,12 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
 
     private void publishState(MelCloudHomeAtwUnit unit) {
         updateCapabilityProperties(unit.capabilities);
+        if (Boolean.FALSE.equals(unit.isConnected)) {
+            // The cloud keeps returning the last state it received from a disconnected unit: do not publish it as
+            // current. A missing flag is not treated as disconnected.
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Unit is not connected to MELCloud Home");
+            return;
+        }
         updateStatus(ThingStatus.ONLINE);
         unit.getPower().ifPresentOrElse(value -> updateState(CHANNEL_POWER, OnOffType.from(value)),
                 () -> updateState(CHANNEL_POWER, UnDefType.UNDEF));

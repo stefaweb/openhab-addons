@@ -672,6 +672,59 @@ class MelCloudHomeAtaUnitHandlerTest {
     }
 
     @Test
+    void whenUnitIsDisconnectedThenThingGoesOfflineAndChannelsKeepTheirState() {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        MelCloudHomeAtaUnit connected = unitWithSettings("Power", "True");
+        connected.isConnected = true;
+        handler.onAtaUnitUpdated(connected);
+        MelCloudHomeAtaUnit disconnected = unitWithSettings("Power", "False");
+        disconnected.isConnected = false;
+
+        // Act
+        handler.onAtaUnitUpdated(disconnected);
+
+        // Assert
+        assertEquals(ThingStatus.OFFLINE, callback.getStatus().getStatus());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, callback.getStatus().getStatusDetail());
+        assertEquals(OnOffType.ON, callback.getState(CHANNEL_POWER));
+    }
+
+    @Test
+    void whenUnitIsConnectedAgainThenThingGoesOnlineAndChannelsAreUpdated() {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        MelCloudHomeAtaUnit disconnected = unitWithSettings("Power", "False");
+        disconnected.isConnected = false;
+        handler.onAtaUnitUpdated(disconnected);
+        MelCloudHomeAtaUnit connected = unitWithSettings("Power", "True");
+        connected.isConnected = true;
+
+        // Act
+        handler.onAtaUnitUpdated(connected);
+
+        // Assert
+        assertEquals(ThingStatus.ONLINE, callback.getStatus().getStatus());
+        assertEquals(OnOffType.ON, callback.getState(CHANNEL_POWER));
+    }
+
+    @Test
+    void whenConnectionFlagIsNotReportedThenThingStaysOnline() {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        MelCloudHomeAtaUnit unit = unitWithSettings("Power", "True");
+
+        // Act
+        handler.onAtaUnitUpdated(unit);
+
+        // Assert
+        assertEquals(ThingStatus.ONLINE, callback.getStatus().getStatus());
+    }
+
+    @Test
     void whenIsInErrorIsMissingFromSettingsThenChannelIsUpdatedWithUndef() {
         // Arrange
         MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
