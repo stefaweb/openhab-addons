@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -283,5 +284,29 @@ class MelCloudHomeAccountHandlerTest {
         }
         verify(storage, times(1)).put(anyString(), any());
         verify(storage).put(anyString(), eq(new MelCloudHomeAuthState("user@example.com", REFRESH_TOKEN)));
+    }
+
+    @Test
+    void whenDisposedWhileAPollIsRunningThenItsResultIsNotPublished() throws Exception {
+        // Arrange
+        CountDownLatch pollStarted = new CountDownLatch(1);
+        CountDownLatch releasePoll = new CountDownLatch(1);
+        MelCloudHomeAtaUnitListener listener = mock(MelCloudHomeAtaUnitListener.class);
+        when(authService.login(anyString(), anyString())).thenReturn(tokenResponse());
+        when(apiClient.fetchUserContext(ACCESS_TOKEN)).thenAnswer(invocation -> {
+            pollStarted.countDown();
+            releasePoll.await(5, TimeUnit.SECONDS);
+            return new MelCloudHomeUserContext();
+        });
+        handler.registerAtaUnitListener("unit-1", listener);
+        handler.initialize();
+        assertTrue(pollStarted.await(5, TimeUnit.SECONDS), "the poll should have started");
+
+        // Act
+        handler.dispose();
+        releasePoll.countDown();
+
+        // Assert
+        verify(listener, after(300).never()).onAtaUnitMissing();
     }
 }

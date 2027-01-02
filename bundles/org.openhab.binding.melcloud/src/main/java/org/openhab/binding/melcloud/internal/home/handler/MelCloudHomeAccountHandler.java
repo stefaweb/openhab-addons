@@ -367,11 +367,16 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
     }
 
     private void doPollContext() {
+        long generation = initGeneration.get();
         if (disposed) {
             return;
         }
         try {
             MelCloudHomeUserContext context = fetchUserContext();
+            if (!isCurrentInit(generation)) {
+                // Disposed or initialized again while the request was running.
+                return;
+            }
             onPollSucceeded();
             ataUnitListeners.forEach((unitId, listener) -> context.findAtaUnit(unitId)
                     .ifPresentOrElse(listener::onAtaUnitUpdated, () -> {
@@ -384,7 +389,9 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
                         listener.onAtwUnitMissing();
                     }));
         } catch (MelCloudCommException e) {
-            onPollFailed(e);
+            if (isCurrentInit(generation)) {
+                onPollFailed(e);
+            }
         }
     }
 

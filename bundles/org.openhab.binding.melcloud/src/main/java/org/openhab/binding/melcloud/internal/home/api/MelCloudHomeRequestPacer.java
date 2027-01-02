@@ -14,6 +14,8 @@ package org.openhab.binding.melcloud.internal.home.api;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,15 +24,17 @@ import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * Enforces a minimum interval between the start of consecutive MELCloud Home API calls issued for one bridge, since
- * the platform's rate limit is account-wide, not per-unit.
+ * Runs the MELCloud Home API calls issued for one bridge one after the other, in the order they were requested and with
+ * a minimum interval between their starts, since the platform's rate limit is account-wide, not per-unit.
  *
  * <p>
- * {@link #schedule(Runnable)} never blocks the calling thread: it runs the task immediately when no wait is needed
- * and otherwise hands it to the provided {@link ScheduledExecutorService}. One instance is owned per bridge and is
- * shared by every unit Thing under it.
+ * A call only starts once the previous one has completed, so a slow response cannot let a later command overtake an
+ * earlier one. {@link #schedule(Runnable)} never blocks the calling thread: every call runs on the provided
+ * {@link ScheduledExecutorService}. One instance is owned per bridge and is shared by every unit Thing under it.
  *
  * @author Bernd Weymann - Initial contribution
  */
@@ -46,11 +50,16 @@ public class MelCloudHomeRequestPacer {
     /** Upper bound for {@link #scheduleBlocking(PacedCall)}, so a lost task cannot block its caller forever. */
     private static final long BLOCKING_TIMEOUT_MILLIS = 60_000;
 
+    private final Logger logger = LoggerFactory.getLogger(MelCloudHomeRequestPacer.class);
     private final ScheduledExecutorService scheduler;
     private final long minRequestIntervalMillis;
     private final long blockingTimeoutMillis;
     private final Object lock = new Object();
 
+    /** Calls waiting for their turn; guarded by {@link #lock}. */
+    private final Queue<Runnable> waitingCalls = new ArrayDeque<>();
+    /** Whether a call is running or already handed to the scheduler; guarded by {@link #lock}. */
+    private boolean busy;
     private Instant nextAllowedInstant = Instant.EPOCH;
 
     public MelCloudHomeRequestPacer(ScheduledExecutorService scheduler) {
@@ -78,24 +87,48 @@ public class MelCloudHomeRequestPacer {
     }
 
     /**
-     * Runs {@code apiCall} immediately if enough time has passed since the last scheduled call, or hands it to the
-     * scheduler with just enough delay to respect the minimum interval otherwise. Every call to this method reserves
-     * the next slot, so concurrent callers are serialized in call order.
+     * Queues {@code apiCall}. It runs on the scheduler once every call queued before it has completed and the minimum
+     * interval since the start of the previous one has passed.
      *
      * @param apiCall the call to pace; never dropped, only delayed
      */
     public void schedule(Runnable apiCall) {
-        long delayMillis;
         synchronized (lock) {
-            Instant now = Instant.now();
-            Instant allowedFrom = nextAllowedInstant.isAfter(now) ? nextAllowedInstant : now;
-            delayMillis = Duration.between(now, allowedFrom).toMillis();
-            nextAllowedInstant = allowedFrom.plusMillis(minRequestIntervalMillis);
+            waitingCalls.add(apiCall);
+            if (!busy) {
+                busy = true;
+                scheduleNext();
+            }
         }
-        if (delayMillis <= 0) {
-            apiCall.run();
-        } else {
-            scheduler.schedule(apiCall, delayMillis, TimeUnit.MILLISECONDS);
+    }
+
+    /** Must be called with {@link #lock} held. */
+    private void scheduleNext() {
+        long delayMillis = Math.max(0, Duration.between(Instant.now(), nextAllowedInstant).toMillis());
+        scheduler.schedule(this::runNext, delayMillis, TimeUnit.MILLISECONDS);
+    }
+
+    private void runNext() {
+        Runnable apiCall;
+        synchronized (lock) {
+            apiCall = waitingCalls.poll();
+            nextAllowedInstant = Instant.now().plusMillis(minRequestIntervalMillis);
+        }
+        try {
+            if (apiCall != null) {
+                apiCall.run();
+            }
+        } catch (RuntimeException e) {
+            // Must not prevent the remaining calls from running.
+            logger.warn("Unexpected error in a MELCloud Home API call", e);
+        } finally {
+            synchronized (lock) {
+                if (waitingCalls.isEmpty()) {
+                    busy = false;
+                } else {
+                    scheduleNext();
+                }
+            }
         }
     }
 
@@ -130,6 +163,9 @@ public class MelCloudHomeRequestPacer {
     /**
      * Like {@link #schedule(Runnable)}, but blocks the calling thread until {@code apiCall} has run and returns its
      * result (or propagates its exception), for synchronous {@code ThingActions} callers.
+     *
+     * <p>
+     * Must not be called from within another paced call, which would wait for itself.
      *
      * <p>
      * If the caller stops waiting before its slot arrives (timeout or interruption), {@code apiCall} is skipped

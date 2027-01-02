@@ -306,9 +306,11 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
 
         Object sentValue = requested;
         sentCommands.put(channelId, sentValue);
+        // The command may have to wait, and must not reach another unit if the configuration is changed meanwhile.
+        String unitId = config.unitId;
         handler.getRequestPacer().schedule(() -> {
             try {
-                handler.getApiClient().controlAtwUnit(handler.getAccessToken(), config.unitId, request);
+                handler.getApiClient().controlAtwUnit(handler.getAccessToken(), unitId, request);
             } catch (MelCloudCommException e) {
                 sentCommands.remove(channelId, sentValue);
                 logger.debug("Command '{}' to channel '{}' failed, reason {}. ", command, channelUID, e.getMessage());
