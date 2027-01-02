@@ -14,10 +14,13 @@ package org.openhab.binding.melcloud.internal.home.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -40,23 +43,78 @@ import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 class MelCloudHomeRequestPacerTest {
 
     @Test
-    void whenNoPriorCallThenTaskRunsImmediatelyOnCallingThread() {
+    void whenACallBlocksThenTheCallingThreadIsNotBlocked() throws InterruptedException {
         // Arrange
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         MelCloudHomeRequestPacer pacer = new MelCloudHomeRequestPacer(scheduler);
-        Thread callingThread = Thread.currentThread();
-        AtomicBoolean ran = new AtomicBoolean(false);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         AtomicReference<@Nullable Thread> executingThread = new AtomicReference<>();
 
-        // Act
+        // Act: would never return if the call ran on this thread
         pacer.schedule(() -> {
-            ran.set(true);
             executingThread.set(Thread.currentThread());
+            started.countDown();
+            await(release);
         });
 
         // Assert
-        assertTrue(ran.get(), "task should have run synchronously before schedule() returned");
-        assertEquals(callingThread, executingThread.get());
+        assertTrue(started.await(5, TimeUnit.SECONDS), "task should have been started");
+        assertNotEquals(Thread.currentThread(), executingThread.get());
+        release.countDown();
+    }
+
+    @Test
+    void whenACallIsSlowThenLaterCallsWaitForItAndKeepTheirOrder() throws InterruptedException {
+        // Arrange: enough threads for the calls to overtake each other
+        ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
+        MelCloudHomeRequestPacer pacer = new MelCloudHomeRequestPacer(scheduler, 10);
+        List<String> events = new CopyOnWriteArrayList<>();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch allDone = new CountDownLatch(1);
+
+        // Act
+        pacer.schedule(() -> {
+            events.add("first started");
+            await(release);
+            events.add("first done");
+        });
+        pacer.schedule(() -> events.add("second"));
+        pacer.schedule(() -> {
+            events.add("third");
+            allDone.countDown();
+        });
+        assertFalse(allDone.await(200, TimeUnit.MILLISECONDS), "later calls must wait for the slow one");
+        release.countDown();
+
+        // Assert
+        assertTrue(allDone.await(5, TimeUnit.SECONDS));
+        assertEquals(List.of("first started", "first done", "second", "third"), events);
+    }
+
+    @Test
+    void whenACallFailsUnexpectedlyThenTheNextOneStillRuns() throws InterruptedException {
+        // Arrange
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        MelCloudHomeRequestPacer pacer = new MelCloudHomeRequestPacer(scheduler, 10);
+        CountDownLatch secondDone = new CountDownLatch(1);
+
+        // Act
+        pacer.schedule(() -> {
+            throw new IllegalStateException("unexpected");
+        });
+        pacer.schedule(secondDone::countDown);
+
+        // Assert
+        assertTrue(secondDone.await(5, TimeUnit.SECONDS));
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test
