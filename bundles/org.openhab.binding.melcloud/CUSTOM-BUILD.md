@@ -1,6 +1,6 @@
 # MELCloud Binding 5.3.0 - Custom Build
 
-This branch contains the MELCloud binding of openHAB 5.3.0 with seven additional changes for **MELCloud Home**.
+This branch contains the MELCloud binding of openHAB 5.3.0 with twelve additional changes for **MELCloud Home**.
 It is a personal build, not an official openHAB release.
 
 - Base: tag `5.3.0` of [openhab/openhab-addons](https://github.com/openhab/openhab-addons).
@@ -19,6 +19,11 @@ It is a personal build, not an official openHAB release.
 | 5   | Actual fan speed                     | New     | `melcloud-home-actual-fan-speed`     | Not submitted                                                       |
 | 6   | Idle realtime connection is closed   | Bug fix | `melcloud-home-keep-alive`           | Not submitted                                                       |
 | 7   | Disconnected unit stays online       | Bug fix | `melcloud-home-disconnected-unit`    | Not submitted                                                       |
+| 8   | Rejected requests go unnoticed       | Bug fix | `melcloud-home-http-status`          | Not submitted                                                       |
+| 9   | Reconnection gives up or loops       | Bug fix | `melcloud-home-reconnect`            | Not submitted                                                       |
+| 10  | Requests can overtake each other     | Bug fix | `melcloud-home-request-order`        | Not submitted                                                       |
+| 11  | Energy of the last hour              | New     | `melcloud-home-last-hour-energy`     | Not submitted                                                       |
+| 12  | Minor issues                         | Bug fix | `melcloud-home-minor-fixes`          | Not submitted                                                       |
 
 ## Changes
 
@@ -73,11 +78,48 @@ It is a personal build, not an official openHAB release.
 - **Limits:** the delay depends on when the server notices the disconnection. Commands are still sent to a disconnected unit.
 - **Verified:** unit tests only. The effect has not been observed in use yet.
 
+### 8. Rejected Requests Go Unnoticed
+
+- **Symptom:** a command rejected by the server has no effect and leaves no message. A rejected poll can report all units as gone.
+- **Cause:** the HTTP status was not available, so an error response was handled like a successful one.
+- **Change:** requests are sent with the shared HTTP client, and any status other than 2xx and 304 counts as a failure.
+- **Limits:** a failed command is not repeated.
+- **Verified:** unit tests and a local test server. The real server rejects an invalid token as expected.
+
+### 9. Reconnection Gives Up or Loops
+
+- **Symptom:** after an unexpected answer during the login, the bridge stays offline until it is restarted. After a renewed login it can stay online although all polls fail.
+- **Change:** only rejected credentials stop the retries, other rejections are retried after 1 to 60 minutes. The bridge only returns online after a successful poll. A missing token lifetime no longer causes a login loop, and only one renewal runs at a time.
+- **Verified:** unit tests only.
+
+### 10. Requests Can Overtake Each Other
+
+- **Symptom:** with a slow server, two quick commands can arrive in the wrong order.
+- **Change:** requests are queued, and the next one starts after the previous one has completed. Commands no longer block the calling thread.
+- **Limits:** if the server does not answer, a command waits for the requests queued before it, up to 10 seconds each.
+- **Verified:** unit tests only.
+
+### 11. Energy of the Last Hour
+
+- **Need:** `energy-consumed` covers the current hour and misses its last minutes, so its values cannot be added up.
+- **Change:** new read-only advanced channel `energy-consumed-last-hour` with the complete value of the previous hour. The check that a value belongs to the current hour now understands the time format of the server.
+- **Limits:** Air-to-Air units only. The value is read twice per hour, so use one value per hour when adding them up.
+- **Verified:** unit tests, based on the time format and values of a real response.
+
+### 12. Minor Issues
+
+- The set temperature is rounded to the supported step, and ignored if the unit does not support it in any mode (Air-to-Air units only).
+- A missing mode is shown as `UNDEF` instead of a default mode.
+- A failed command is logged as a warning.
+- Everything known about the previous unit is discarded when the `unitId` is changed.
+- Credentials are only submitted over HTTPS.
+- **Verified:** unit tests only.
+
 ## Differences to the Separate Branches
 
-Changes 2 and 5 both add a channel to existing things.
-In this branch the channels are added in two steps, `rssi-dbm` with `thingTypeVersion` 1 and `actual-fan-speed` with `thingTypeVersion` 2.
-On the separate branches each of them uses version 1, so this has to be adapted when both are merged.
+Changes 2, 5 and 11 each add a channel to existing things.
+In this branch the channels are added in three steps, `rssi-dbm` with `thingTypeVersion` 1, `actual-fan-speed` with 2 and `energy-consumed-last-hour` with 3.
+On the separate branches each of them uses version 1, so this has to be adapted when more than one is merged.
 
 ## Build
 
@@ -97,7 +139,7 @@ The result is `bundles/org.openhab.binding.melcloud/target/org.openhab.binding.m
 1. Copy the JAR file to the `addons` folder of openHAB. Things, items and links are kept.
 
 To go back, delete the JAR file and install the official binding again.
-The channels `rssi-dbm` and `actual-fan-speed` are not available there.
+The channels `rssi-dbm`, `actual-fan-speed` and `energy-consumed-last-hour` are not available there.
 
 ## Staying in Sync With openHAB
 
