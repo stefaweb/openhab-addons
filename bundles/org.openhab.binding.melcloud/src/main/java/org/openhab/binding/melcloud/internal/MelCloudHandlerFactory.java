@@ -28,6 +28,7 @@ import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeAuthService;
 import org.openhab.binding.melcloud.internal.home.handler.MelCloudHomeAccountHandler;
 import org.openhab.binding.melcloud.internal.home.handler.MelCloudHomeAtaUnitHandler;
 import org.openhab.binding.melcloud.internal.home.handler.MelCloudHomeAtwUnitHandler;
+import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.io.net.http.WebSocketFactory;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.thing.Bridge;
@@ -59,12 +60,14 @@ public class MelCloudHandlerFactory extends BaseThingHandlerFactory {
 
     private final StorageService storageService;
     private final WebSocketFactory webSocketFactory;
+    private final HttpClientFactory httpClientFactory;
 
     @Activate
     public MelCloudHandlerFactory(@Reference StorageService storageService,
-            @Reference WebSocketFactory webSocketFactory) {
+            @Reference WebSocketFactory webSocketFactory, @Reference HttpClientFactory httpClientFactory) {
         this.storageService = storageService;
         this.webSocketFactory = webSocketFactory;
+        this.httpClientFactory = httpClientFactory;
     }
 
     @Override
@@ -84,7 +87,8 @@ public class MelCloudHandlerFactory extends BaseThingHandlerFactory {
             return new MelCloudHeatpumpDeviceHandler(thing);
         } else if (THING_TYPE_MELCLOUD_HOME_ACCOUNT.equals(thingTypeUID)) {
             return new MelCloudHomeAccountHandler((Bridge) thing, new MelCloudHomeAuthService(createOAuthHttpClient()),
-                    new MelCloudHomeApiClient(), storageService, webSocketFactory);
+                    new MelCloudHomeApiClient(httpClientFactory.getCommonHttpClient()), storageService,
+                    webSocketFactory);
         } else if (THING_TYPE_MELCLOUD_HOME_ATA_UNIT.equals(thingTypeUID)) {
             return new MelCloudHomeAtaUnitHandler(thing);
         } else if (THING_TYPE_MELCLOUD_HOME_ATW_UNIT.equals(thingTypeUID)) {

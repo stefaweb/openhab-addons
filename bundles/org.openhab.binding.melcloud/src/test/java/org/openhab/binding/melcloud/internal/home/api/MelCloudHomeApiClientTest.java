@@ -16,40 +16,41 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
-import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jdt.annotation.Nullable;
-import org.junit.jupiter.api.AfterEach;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.HttpResponseException;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.Response;
+import org.eclipse.jetty.http.HttpMethod;
+import org.eclipse.jetty.io.Content;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.MockedStatic;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeAtaControlRequest;
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeAtwScheduleWriteRequest;
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeUserContext;
-import org.openhab.core.io.net.http.HttpUtil;
 
 /**
- * Unit tests for {@link MelCloudHomeApiClient}. {@link HttpUtil}'s static {@code executeUrl} method is
- * mocked via Mockito's inline mock maker ({@link MockedStatic}) so the wire-level contract can be verified without
- * any real network access.
+ * Unit tests for {@link MelCloudHomeApiClient}. Jetty's {@link HttpClient} is mocked, so the wire-level contract can be
+ * verified without any real network access.
  *
  * <p>
  * {@code @SuppressWarnings("null")}: Mockito's {@code ArgumentCaptor}/{@code ArgumentMatchers} are not designed with
@@ -65,21 +66,13 @@ class MelCloudHomeApiClientTest {
     private static final String ACCESS_TOKEN = "test-access-token";
     private static final String UNIT_ID = "unit-1";
 
-    private final MelCloudHomeApiClient client = new MelCloudHomeApiClient();
-
-    private @Nullable MockedStatic<HttpUtil> httpUtilMock;
+    private final HttpClient httpClient = mock(HttpClient.class);
+    private final Request httpRequest = mock(Request.class, RETURNS_SELF);
+    private final MelCloudHomeApiClient client = new MelCloudHomeApiClient(httpClient);
 
     @BeforeEach
     void setUp() {
-        httpUtilMock = mockStatic(HttpUtil.class);
-    }
-
-    @AfterEach
-    void tearDown() {
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        if (mock != null) {
-            mock.close();
-        }
+        when(httpClient.newRequest(anyString())).thenReturn(httpRequest);
     }
 
     @Test
@@ -254,11 +247,7 @@ class MelCloudHomeApiClientTest {
     void whenControlAtaUnitIsCalledThenUnsetFieldsAreSerializedAsExplicitNulls()
             throws MelCloudCommException, IOException {
         // Arrange
-        ArgumentCaptor<InputStream> bodyCaptor = ArgumentCaptor.forClass(InputStream.class);
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        assertNotNull(mock);
-        mock.when(() -> HttpUtil.executeUrl(eq("PUT"), anyString(), any(Properties.class), bodyCaptor.capture(),
-                eq("application/json"), anyInt())).thenReturn("");
+        mockResponse(200, "");
 
         MelCloudHomeAtaControlRequest request = new MelCloudHomeAtaControlRequest();
         request.power = true;
@@ -267,7 +256,8 @@ class MelCloudHomeApiClientTest {
         client.controlAtaUnit(ACCESS_TOKEN, UNIT_ID, request);
 
         // Assert
-        String body = new String(bodyCaptor.getValue().readAllBytes());
+        verify(httpRequest).method(HttpMethod.PUT);
+        String body = sentBody();
         assertTrue(body.contains("\"power\":true"));
         assertTrue(body.contains("\"operationMode\":null"));
     }
@@ -277,12 +267,7 @@ class MelCloudHomeApiClientTest {
             throws MelCloudCommException, IOException {
         // Arrange: provisional endpoint/shape — this only verifies the client sends what it's told to,
         // not that the server actually accepts it.
-        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<InputStream> bodyCaptor = ArgumentCaptor.forClass(InputStream.class);
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        assertNotNull(mock);
-        mock.when(() -> HttpUtil.executeUrl(eq("POST"), urlCaptor.capture(), any(Properties.class),
-                bodyCaptor.capture(), eq("application/json"), anyInt())).thenReturn("");
+        mockResponse(200, "");
 
         MelCloudHomeAtwScheduleWriteRequest request = new MelCloudHomeAtwScheduleWriteRequest();
         request.id = "schedule-1";
@@ -292,8 +277,9 @@ class MelCloudHomeApiClientTest {
         client.createOrUpdateAtwSchedule(ACCESS_TOKEN, UNIT_ID, request);
 
         // Assert
-        assertTrue(urlCaptor.getValue().endsWith("/monitor/atwcloudschedule/" + UNIT_ID));
-        String body = new String(bodyCaptor.getValue().readAllBytes());
+        verify(httpRequest).method(HttpMethod.POST);
+        assertTrue(requestedUrl().endsWith("/monitor/atwcloudschedule/" + UNIT_ID));
+        String body = sentBody();
         assertTrue(body.contains("\"id\":\"schedule-1\""));
         assertTrue(body.contains("\"power\":true"));
     }
@@ -301,35 +287,28 @@ class MelCloudHomeApiClientTest {
     @Test
     void whenDeleteAtwScheduleIsCalledThenDeleteIsSentToTheEntryUrl() throws MelCloudCommException {
         // Arrange
-        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        assertNotNull(mock);
-        mock.when(() -> HttpUtil.executeUrl(eq("DELETE"), urlCaptor.capture(), any(Properties.class), isNull(),
-                isNull(), anyInt())).thenReturn("");
+        mockResponse(200, "");
 
         // Act
         client.deleteAtwSchedule(ACCESS_TOKEN, UNIT_ID, "schedule-1");
 
         // Assert
-        assertTrue(urlCaptor.getValue().endsWith("/monitor/atwcloudschedule/" + UNIT_ID + "/schedule-1"));
+        verify(httpRequest).method(HttpMethod.DELETE);
+        assertTrue(requestedUrl().endsWith("/monitor/atwcloudschedule/" + UNIT_ID + "/schedule-1"));
     }
 
     @Test
     void whenSetAtwScheduleEnabledIsCalledThenPutIsSentWithEnabledBody() throws MelCloudCommException, IOException {
         // Arrange
-        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<InputStream> bodyCaptor = ArgumentCaptor.forClass(InputStream.class);
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        assertNotNull(mock);
-        mock.when(() -> HttpUtil.executeUrl(eq("PUT"), urlCaptor.capture(), any(Properties.class), bodyCaptor.capture(),
-                eq("application/json"), anyInt())).thenReturn("");
+        mockResponse(200, "");
 
         // Act
         client.setAtwScheduleEnabled(ACCESS_TOKEN, UNIT_ID, false);
 
         // Assert
-        assertTrue(urlCaptor.getValue().endsWith("/monitor/atwcloudschedule/" + UNIT_ID + "/enabled"));
-        String body = new String(bodyCaptor.getValue().readAllBytes());
+        verify(httpRequest).method(HttpMethod.PUT);
+        assertTrue(requestedUrl().endsWith("/monitor/atwcloudschedule/" + UNIT_ID + "/enabled"));
+        String body = sentBody();
         assertTrue(body.contains("\"enabled\":false"));
     }
 
@@ -390,19 +369,97 @@ class MelCloudHomeApiClientTest {
         assertEquals("wss://ws.melcloudhome.com/?hash=abc123", uri.toString());
     }
 
-    private void mockGetResponse(String response) {
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        assertNotNull(mock);
-        mock.when(
-                () -> HttpUtil.executeUrl(eq("GET"), anyString(), any(Properties.class), isNull(), isNull(), anyInt()))
-                .thenReturn(response);
+    @Test
+    void whenServerRejectsAControlRequestThenControlAtaUnitThrowsCommException() {
+        for (int status : new int[] { 400, 401, 403, 429, 500, 503 }) {
+            // Arrange: error bodies are valid JSON, so only the status tells them apart from a success
+            mockResponse(status, "{\"message\":\"rejected\"}");
+
+            // Act & Assert
+            MelCloudCommException thrown = assertThrows(MelCloudCommException.class,
+                    () -> client.controlAtaUnit(ACCESS_TOKEN, UNIT_ID, new MelCloudHomeAtaControlRequest()));
+            String message = thrown.getMessage();
+            assertNotNull(message);
+            assertTrue(message.contains("HTTP " + status), message);
+        }
+    }
+
+    @Test
+    void whenContextRequestIsRejectedWithAJsonBodyThenFetchUserContextThrowsInsteadOfReturningNoUnits() {
+        // Arrange
+        mockResponse(401, "{\"message\":\"Unauthorized\"}");
+
+        // Act & Assert
+        assertThrows(MelCloudCommException.class, () -> client.fetchUserContext(ACCESS_TOKEN));
+    }
+
+    @Test
+    void whenJettyFailsAnUnauthorizedResponseThenTheStatusIsReported() throws Exception {
+        // Arrange: what Jetty does for a 401 without a WWW-Authenticate header
+        Response response = mock(Response.class);
+        when(response.getStatus()).thenReturn(401);
+        when(httpRequest.send())
+                .thenThrow(new ExecutionException(new HttpResponseException("HTTP protocol violation", response)));
+
+        // Act & Assert
+        MelCloudCommException thrown = assertThrows(MelCloudCommException.class,
+                () -> client.fetchUserContext(ACCESS_TOKEN));
+        assertTrue(String.valueOf(thrown.getMessage()).contains("HTTP 401"));
+    }
+
+    @Test
+    void whenEnergyTelemetryIsNotModifiedThenFetchLatestEnergyKwhReturnsEmpty() throws MelCloudCommException {
+        // Arrange
+        mockResponse(304, "");
+
+        // Act & Assert
+        assertTrue(client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID, Instant.EPOCH, Instant.now(),
+                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED).isEmpty());
+    }
+
+    @Test
+    void whenInterruptedWhileWaitingThenTheInterruptFlagIsRestored() throws Exception {
+        // Arrange
+        when(httpRequest.send()).thenThrow(new InterruptedException());
+
+        // Act & Assert
+        assertThrows(MelCloudCommException.class, () -> client.fetchUserContext(ACCESS_TOKEN));
+        assertTrue(Thread.interrupted());
+    }
+
+    private void mockGetResponse(String body) {
+        mockResponse(200, body);
+    }
+
+    private void mockResponse(int status, String body) {
+        ContentResponse response = mock(ContentResponse.class);
+        when(response.getStatus()).thenReturn(status);
+        when(response.getContentAsString()).thenReturn(body);
+        try {
+            when(httpRequest.send()).thenReturn(response);
+        } catch (InterruptedException | TimeoutException | ExecutionException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private void mockGetError(IOException exception) {
-        MockedStatic<HttpUtil> mock = httpUtilMock;
-        assertNotNull(mock);
-        mock.when(
-                () -> HttpUtil.executeUrl(eq("GET"), anyString(), any(Properties.class), isNull(), isNull(), anyInt()))
-                .thenThrow(exception);
+        try {
+            when(httpRequest.send()).thenThrow(new ExecutionException(exception));
+        } catch (InterruptedException | TimeoutException | ExecutionException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private String sentBody() throws IOException {
+        ArgumentCaptor<Request.Content> bodyCaptor = ArgumentCaptor.forClass(Request.Content.class);
+        verify(httpRequest).body(bodyCaptor.capture());
+        assertEquals("application/json", bodyCaptor.getValue().getContentType());
+        return Content.Source.asString(bodyCaptor.getValue());
+    }
+
+    private String requestedUrl() {
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(httpClient).newRequest(urlCaptor.capture());
+        return urlCaptor.getValue();
     }
 }
