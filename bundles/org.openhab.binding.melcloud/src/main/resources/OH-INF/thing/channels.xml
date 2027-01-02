@@ -454,6 +454,17 @@
 		<state readOnly="true" pattern="%.0f %unit%"/>
 	</channel-type>
 
+	<channel-type id="energyConsumedLastHour-channel" advanced="true">
+		<item-type>Number:Energy</item-type>
+		<label>Energy Consumed Last Hour</label>
+		<description>Energy consumed in the last completed hour</description>
+		<tags>
+			<point>Measurement</point>
+			<property>Energy</property>
+		</tags>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
 	<channel-type id="energyProduced-channel">
 		<item-type>Number:Energy</item-type>
 		<label>Energy Produced</label>

@@ -100,6 +100,7 @@ public class MelCloudBindingConstants {
 
     public static final String CHANNEL_OUTDOOR_TEMPERATURE = "outdoor-temperature";
     public static final String CHANNEL_ENERGY_CONSUMED = "energy-consumed";
+    public static final String CHANNEL_ENERGY_CONSUMED_LAST_HOUR = "energy-consumed-last-hour";
     public static final String CHANNEL_ENERGY_PRODUCED = "energy-produced";
     public static final String CHANNEL_COP = "cop";
     public static final String CHANNEL_RSSI = "rssi";
