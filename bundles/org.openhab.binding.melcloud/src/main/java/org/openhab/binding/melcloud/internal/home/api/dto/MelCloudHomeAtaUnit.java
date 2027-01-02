@@ -44,6 +44,8 @@ public class MelCloudHomeAtaUnit {
     public String id = "";
     public String givenDisplayName = "";
     public @Nullable Integer rssi;
+    /** Whether the unit is connected to the MELCloud Home cloud, or null if the API did not report it. */
+    public @Nullable Boolean isConnected;
     public MelCloudHomeAtaCapabilities capabilities = new MelCloudHomeAtaCapabilities();
     public List<MelCloudHomeSetting> settings = List.of();
 

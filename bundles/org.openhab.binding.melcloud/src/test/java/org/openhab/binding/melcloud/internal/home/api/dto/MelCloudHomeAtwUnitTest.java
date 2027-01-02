@@ -23,6 +23,8 @@ import java.util.Optional;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.Gson;
+
 /**
  * Unit tests for {@link MelCloudHomeAtwUnit}, in particular the zone-2 gating logic and the
  * {@code holidayMode}/{@code frostProtection} top-level toggle fields.
@@ -169,5 +171,19 @@ class MelCloudHomeAtwUnitTest {
 
         // Assert
         assertEquals("Stop", operationStatus);
+    }
+
+    @Test
+    void whenResponseContainsConnectionFlagThenItIsParsed() {
+        // Arrange
+        Gson gson = new Gson();
+
+        // Act
+        MelCloudHomeAtwUnit disconnected = gson.fromJson("{\"isConnected\": false}", MelCloudHomeAtwUnit.class);
+        MelCloudHomeAtwUnit notReported = gson.fromJson("{}", MelCloudHomeAtwUnit.class);
+
+        // Assert
+        assertEquals(Boolean.FALSE, disconnected.isConnected);
+        assertEquals(null, notReported.isConnected);
     }
 }

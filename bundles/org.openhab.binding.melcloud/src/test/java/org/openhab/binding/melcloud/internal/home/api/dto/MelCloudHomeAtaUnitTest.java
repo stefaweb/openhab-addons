@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import com.google.gson.Gson;
+
 /**
  * Unit tests for {@link MelCloudHomeAtaUnit}'s settings-normalization accessors.
  *
@@ -153,5 +155,19 @@ class MelCloudHomeAtaUnitTest {
 
         // Assert
         assertEquals(Optional.of(Boolean.TRUE), isInError);
+    }
+
+    @Test
+    void whenResponseContainsConnectionFlagThenItIsParsed() {
+        // Arrange
+        Gson gson = new Gson();
+
+        // Act
+        MelCloudHomeAtaUnit disconnected = gson.fromJson("{\"isConnected\": false}", MelCloudHomeAtaUnit.class);
+        MelCloudHomeAtaUnit notReported = gson.fromJson("{}", MelCloudHomeAtaUnit.class);
+
+        // Assert
+        assertEquals(Boolean.FALSE, disconnected.isConnected);
+        assertEquals(null, notReported.isConnected);
     }
 }

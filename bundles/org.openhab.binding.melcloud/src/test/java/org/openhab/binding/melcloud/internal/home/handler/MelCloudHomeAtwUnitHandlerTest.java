@@ -86,6 +86,7 @@ import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
+import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.thing.binding.builder.ThingStatusInfoBuilder;
@@ -499,6 +500,59 @@ class MelCloudHomeAtwUnitHandlerTest {
 
         // Assert
         assertEquals(UnDefType.UNDEF, callback.getState(CHANNEL_HOME_FORCED_HOTWATERMODE));
+    }
+
+    @Test
+    void whenUnitIsDisconnectedThenThingGoesOfflineAndChannelsKeepTheirState() {
+        // Arrange
+        MelCloudHomeAtwUnitHandler handler = createHandler();
+        handler.initialize();
+        MelCloudHomeAtwUnit connected = unitWithSettings("Power", "True");
+        connected.isConnected = true;
+        handler.onAtwUnitUpdated(connected);
+        MelCloudHomeAtwUnit disconnected = unitWithSettings("Power", "False");
+        disconnected.isConnected = false;
+
+        // Act
+        handler.onAtwUnitUpdated(disconnected);
+
+        // Assert
+        assertEquals(ThingStatus.OFFLINE, callback.getStatus().getStatus());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, callback.getStatus().getStatusDetail());
+        assertEquals(OnOffType.ON, callback.getState(CHANNEL_POWER));
+    }
+
+    @Test
+    void whenUnitIsConnectedAgainThenThingGoesOnlineAndChannelsAreUpdated() {
+        // Arrange
+        MelCloudHomeAtwUnitHandler handler = createHandler();
+        handler.initialize();
+        MelCloudHomeAtwUnit disconnected = unitWithSettings("Power", "False");
+        disconnected.isConnected = false;
+        handler.onAtwUnitUpdated(disconnected);
+        MelCloudHomeAtwUnit connected = unitWithSettings("Power", "True");
+        connected.isConnected = true;
+
+        // Act
+        handler.onAtwUnitUpdated(connected);
+
+        // Assert
+        assertEquals(ThingStatus.ONLINE, callback.getStatus().getStatus());
+        assertEquals(OnOffType.ON, callback.getState(CHANNEL_POWER));
+    }
+
+    @Test
+    void whenConnectionFlagIsNotReportedThenThingStaysOnline() {
+        // Arrange
+        MelCloudHomeAtwUnitHandler handler = createHandler();
+        handler.initialize();
+        MelCloudHomeAtwUnit unit = unitWithSettings("Power", "True");
+
+        // Act
+        handler.onAtwUnitUpdated(unit);
+
+        // Assert
+        assertEquals(ThingStatus.ONLINE, callback.getStatus().getStatus());
     }
 
     @Test
