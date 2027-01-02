@@ -37,6 +37,10 @@ import com.google.gson.JsonSyntaxException;
  * The frame's payload is never applied as state; {@code GET /context} remains the only source of truth.
  *
  * <p>
+ * The channel is silent while nothing changes, e.g. when all units are off, so {@link #sendKeepAlive()} has to be
+ * called regularly to keep the idle timeout from closing it.
+ *
+ * <p>
  * Parameters of the overridden Jetty methods are marked {@code @Nullable} because that interface carries no null
  * annotations.
  *
@@ -53,6 +57,9 @@ public class MelCloudHomeWebSocketListener implements Session.Listener.AutoDeman
     private final Runnable onOpen;
     private final Runnable onClosed;
 
+    private volatile @Nullable Session session;
+    private volatile boolean pongPending;
+
     /**
      * @param onUnitDelta called with the unit ID from every {@code unitStateChanged} frame received
      * @param onOpen called once the WebSocket session is established
@@ -67,6 +74,7 @@ public class MelCloudHomeWebSocketListener implements Session.Listener.AutoDeman
     @Override
     public void onWebSocketOpen(@Nullable Session session) {
         logger.debug("MELCloud Home WebSocket connected");
+        this.session = session;
         onOpen.run();
     }
 
@@ -91,14 +99,42 @@ public class MelCloudHomeWebSocketListener implements Session.Listener.AutoDeman
     }
 
     @Override
+    public void onWebSocketPong(@Nullable ByteBuffer payload) {
+        pongPending = false;
+    }
+
+    /**
+     * Sends a ping, which restarts the idle timeout. Since that would also keep a dead connection open, the session is
+     * dropped if the previous ping is still unanswered.
+     */
+    public void sendKeepAlive() {
+        Session currentSession = session;
+        if (currentSession == null) {
+            return;
+        }
+        if (pongPending) {
+            logger.debug("MELCloud Home WebSocket did not answer the last ping, dropping the connection");
+            session = null;
+            currentSession.disconnect();
+            onClosed.run();
+            return;
+        }
+        pongPending = true;
+        currentSession.sendPing(ByteBuffer.allocate(0), Callback.from(() -> {
+        }, cause -> logger.debug("MELCloud Home WebSocket ping failed: {}", cause.getMessage())));
+    }
+
+    @Override
     public void onWebSocketError(@Nullable Throwable cause) {
         logger.debug("MELCloud Home WebSocket error: {}", cause == null ? "unknown" : cause.getMessage());
+        session = null;
         onClosed.run();
     }
 
     @Override
     public void onWebSocketClose(int statusCode, @Nullable String reason) {
         logger.debug("MELCloud Home WebSocket closed ({}): {}", statusCode, reason);
+        session = null;
         onClosed.run();
     }
 
