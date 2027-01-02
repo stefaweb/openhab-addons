@@ -919,4 +919,18 @@ class MelCloudHomeAtwUnitHandlerTest {
         assertEquals("", id);
         verify(apiClient, never()).createOrUpdateAtwSchedule(any(), any(), any());
     }
+
+    @Test
+    void whenZone1ModeAndStatusAreMissingFromSettingsThenChannelsAreUpdatedWithUndef() {
+        // Arrange
+        MelCloudHomeAtwUnitHandler handler = createHandler(ThingStatus.ONLINE);
+        handler.initialize();
+
+        // Act
+        handler.onAtwUnitUpdated(unitWithSettings("Power", "True"));
+
+        // Assert
+        assertEquals(UnDefType.UNDEF, callback.getState(CHANNEL_ZONE1_OPERATION_MODE));
+        assertEquals(UnDefType.UNDEF, callback.getState(CHANNEL_OPERATION_STATUS));
+    }
 }

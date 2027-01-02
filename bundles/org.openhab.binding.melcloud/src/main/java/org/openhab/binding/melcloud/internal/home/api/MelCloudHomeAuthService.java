@@ -362,7 +362,9 @@ public class MelCloudHomeAuthService {
             URI uri = URI.create(url);
             String host = uri.getHost();
             String path = uri.getPath();
-            return host != null && host.endsWith(COGNITO_DOMAIN_SUFFIX) && path != null && path.contains("/login");
+            // The credentials are posted to this page, so a plain HTTP address must not be accepted.
+            return "https".equalsIgnoreCase(uri.getScheme()) && host != null && host.endsWith(COGNITO_DOMAIN_SUFFIX)
+                    && path != null && path.contains("/login");
         } catch (IllegalArgumentException e) {
             return false;
         }

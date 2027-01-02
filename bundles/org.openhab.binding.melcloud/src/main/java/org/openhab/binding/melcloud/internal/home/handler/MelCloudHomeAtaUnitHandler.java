@@ -131,6 +131,9 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
     public void initialize() {
         logger.debug("Initializing {} handler.", getThing().getThingTypeUID());
         config = getConfigAs(MelCloudHomeUnitConfig.class);
+        // The unitId may have changed, so nothing known about the previous unit may be kept.
+        lastKnownUnit = null;
+        capabilitiesPropertiesSet = false;
         if (config.unitId.isBlank()) {
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "unitId is required");
             return;
@@ -221,8 +224,8 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
                     logger.debug("Unknown operation mode code '{}', ignoring command", command);
                     return;
                 }
-                if (isRedundant(channelId, operationModeWord,
-                        lastUnit != null && operationModeWord.equals(lastUnit.getOperationMode()))) {
+                if (isRedundant(channelId, operationModeWord, lastUnit != null
+                        && lastUnit.getOperationMode().filter(operationModeWord::equals).isPresent())) {
                     logger.debug("Skipping operation mode command, unit already reports mode={}", operationModeWord);
                     return;
                 }
@@ -230,7 +233,9 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
                 requested = operationModeWord;
                 break;
             case CHANNEL_HOME_SET_TEMPERATURE:
-                Double temperature = toCelsius(command);
+                Double requestedTemperature = toCelsius(command);
+                Double temperature = requestedTemperature == null || lastUnit == null ? requestedTemperature
+                        : toSupportedTemperature(requestedTemperature, lastUnit.capabilities);
                 if (temperature == null) {
                     return;
                 }
@@ -301,7 +306,7 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
                 handler.getApiClient().controlAtaUnit(handler.getAccessToken(), config.unitId, request);
             } catch (MelCloudCommException e) {
                 sentCommands.remove(channelId, sentValue);
-                logger.debug("Command '{}' to channel '{}' failed, reason {}. ", command, channelUID, e.getMessage());
+                logger.warn("Command '{}' to channel '{}' failed: {}", command, channelUID, e.getMessage());
             }
         });
     }
@@ -338,12 +343,14 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
         updateStatus(ThingStatus.ONLINE);
         unit.getPower().ifPresentOrElse(value -> updateState(CHANNEL_POWER, OnOffType.from(value)),
                 () -> updateState(CHANNEL_POWER, UnDefType.UNDEF));
-        Integer operationModeCode = OPERATION_MODE_WORD_TO_CODE.get(unit.getOperationMode());
-        if (operationModeCode != null) {
-            updateState(CHANNEL_HOME_OPERATION_MODE, new DecimalType(operationModeCode));
-        } else {
-            logger.debug("Unknown operation mode word '{}', skipping channel update", unit.getOperationMode());
-        }
+        unit.getOperationMode().ifPresentOrElse(value -> {
+            Integer code = OPERATION_MODE_WORD_TO_CODE.get(value);
+            if (code != null) {
+                updateState(CHANNEL_HOME_OPERATION_MODE, new DecimalType(code));
+            } else {
+                logger.debug("Unknown operation mode word '{}', skipping channel update", value);
+            }
+        }, () -> updateState(CHANNEL_HOME_OPERATION_MODE, UnDefType.UNDEF));
         unit.getSetTemperature().ifPresentOrElse(
                 value -> updateState(CHANNEL_HOME_SET_TEMPERATURE, new QuantityType<>(value, SIUnits.CELSIUS)),
                 () -> updateState(CHANNEL_HOME_SET_TEMPERATURE, UnDefType.UNDEF));
@@ -578,6 +585,25 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
         }
         logger.debug("Can't convert '{}' to a channel code", command);
         return null;
+    }
+
+    /**
+     * Rounds a requested temperature to the step the unit supports and rejects a value that is outside the unit's range
+     * in every mode. The narrower range of the current mode is left to the server, since the mode may just have been
+     * changed.
+     *
+     * @return the temperature to send, or {@code null} if the unit does not support it
+     */
+    private @Nullable Double toSupportedTemperature(double temperature, MelCloudHomeAtaCapabilities capabilities) {
+        double stepsPerDegree = capabilities.hasHalfDegreeIncrements ? 2 : 1;
+        double rounded = Math.round(temperature * stepsPerDegree) / stepsPerDegree;
+        double min = Math.min(capabilities.minTempHeat, capabilities.minTempCoolDry);
+        double max = Math.max(capabilities.maxTempHeat, capabilities.maxTempCoolDry);
+        if (rounded < min || rounded > max) {
+            logger.warn("Ignoring set temperature {} °C, the unit supports {} to {} °C", temperature, min, max);
+            return null;
+        }
+        return rounded;
     }
 
     private @Nullable Double toCelsius(Command command) {

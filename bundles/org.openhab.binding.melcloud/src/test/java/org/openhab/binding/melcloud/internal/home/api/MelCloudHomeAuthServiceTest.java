@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -117,6 +119,22 @@ class MelCloudHomeAuthServiceTest {
         // Assert
         assertEquals("AT2", result.accessToken);
         assertEquals("RT2", result.refreshToken);
+    }
+
+    @Test
+    void whenTheLoginPageIsNotServedOverHttpsThenNoCredentialsAreSubmitted() throws Exception {
+        // Arrange
+        HttpResponse<String> parResponse = fakeResponse(201, "{\"request_uri\":\"urn:par:abc\"}", Map.of());
+        HttpResponse<String> redirect = fakeResponse(302, "",
+                Map.of("Location", List.of(COGNITO_LOGIN_URL.replace("https:", "http:"))));
+        HttpResponse<String> loginPage = fakeResponse(200,
+                "<html><input name=\"_csrf\" value=\"csrf-token-123\"/></html>", Map.of());
+        when(httpClient.send(any(HttpRequest.class), anyBodyHandler())).thenReturn(parResponse, redirect, loginPage);
+        MelCloudHomeAuthService authService = new MelCloudHomeAuthService(httpClient);
+
+        // Act & Assert: PAR, authorize and the page itself, but no fourth request carrying the credentials
+        assertThrows(MelCloudHomeAuthException.class, () -> authService.login("user@example.com", "secret"));
+        verify(httpClient, times(3)).send(any(HttpRequest.class), anyBodyHandler());
     }
 
     @Test
