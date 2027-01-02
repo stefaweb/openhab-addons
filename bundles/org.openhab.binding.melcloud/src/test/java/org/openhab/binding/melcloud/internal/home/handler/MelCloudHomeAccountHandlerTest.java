@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeAuthException;
+import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeCredentialsException;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeApiClient;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeAuthService;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeTokenResponse;
@@ -136,7 +138,7 @@ class MelCloudHomeAccountHandlerTest {
     void whenLoginIsRejectedThenBridgeShowsConfigurationErrorAndHasNoToken() throws Exception {
         // Arrange
         when(authService.login(anyString(), anyString()))
-                .thenThrow(new MelCloudHomeAuthException("Invalid credentials"));
+                .thenThrow(new MelCloudHomeCredentialsException("Invalid credentials"));
 
         // Act
         handler.initialize();
@@ -283,5 +285,99 @@ class MelCloudHomeAccountHandlerTest {
         }
         verify(storage, times(1)).put(anyString(), any());
         verify(storage).put(anyString(), eq(new MelCloudHomeAuthState("user@example.com", REFRESH_TOKEN)));
+    }
+
+    @Test
+    void whenLoginCannotBeCompletedThenBridgeShowsCommunicationErrorInsteadOfConfigurationError() throws Exception {
+        // Arrange: e.g. a blocked request, which says nothing about the credentials
+        when(authService.login(anyString(), anyString())).thenThrow(new MelCloudHomeAuthException("HTTP 403"));
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        callback.waitForStatus(ThingStatus.OFFLINE);
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, callback.getStatus().getStatusDetail());
+    }
+
+    @Test
+    void whenPollsKeepFailingAfterASuccessfulReloginThenBridgeStaysOfflineUntilAPollSucceeds() throws Exception {
+        // Arrange: authentication works, polling does not
+        when(authService.login(anyString(), anyString())).thenReturn(tokenResponse());
+        when(apiClient.fetchUserContext(ACCESS_TOKEN)).thenThrow(new MelCloudCommException("HTTP 500"));
+        handler.initialize();
+        callback.waitForOnline();
+        handler.registerAtaUnitListener("unit-1", mock(MelCloudHomeAtaUnitListener.class));
+
+        // Act
+        for (int i = 0; i < 3; i++) {
+            handler.pollContext();
+        }
+
+        // Assert: the relogin triggered by the third failure succeeds without bringing the bridge back online
+        verify(authService, timeout(5000).times(2)).login(anyString(), anyString());
+        verify(storage, timeout(5000).times(2)).put(anyString(), any());
+        Thread.sleep(300);
+        assertEquals(ThingStatus.OFFLINE, callback.getStatus().getStatus());
+
+        // Act & Assert: the next successful poll does
+        doReturn(new MelCloudHomeUserContext()).when(apiClient).fetchUserContext(ACCESS_TOKEN);
+        handler.pollContext();
+        callback.waitForOnline();
+    }
+
+    @Test
+    void whenTokenLifetimeIsMissingThenTheTokenIsNotRenewedInALoop() throws Exception {
+        // Arrange
+        MelCloudHomeTokenResponse response = tokenResponse();
+        response.expiresIn = 0;
+        when(storage.get(anyString())).thenReturn(new MelCloudHomeAuthState("user@example.com", REFRESH_TOKEN));
+        when(authService.refreshToken(REFRESH_TOKEN)).thenReturn(response);
+
+        // Act
+        handler.initialize();
+        callback.waitForOnline();
+        Thread.sleep(500);
+
+        // Assert
+        verify(authService, times(1)).refreshToken(REFRESH_TOKEN);
+    }
+
+    @Test
+    void whenARenewalIsInProgressThenFailingPollsDoNotStartASecondOne() throws Exception {
+        // Arrange: the first renewal succeeds, the second one blocks until released
+        CountDownLatch renewalStarted = new CountDownLatch(1);
+        CountDownLatch releaseRenewal = new CountDownLatch(1);
+        AtomicInteger renewals = new AtomicInteger();
+        when(storage.get(anyString())).thenReturn(new MelCloudHomeAuthState("user@example.com", REFRESH_TOKEN));
+        when(authService.refreshToken(REFRESH_TOKEN)).thenAnswer(invocation -> {
+            if (renewals.incrementAndGet() > 1) {
+                renewalStarted.countDown();
+                releaseRenewal.await(5, TimeUnit.SECONDS);
+            }
+            return tokenResponse();
+        });
+        when(apiClient.fetchUserContext(ACCESS_TOKEN)).thenThrow(new MelCloudCommException("HTTP 401"));
+        handler.initialize();
+        callback.waitForOnline();
+        handler.registerAtaUnitListener("unit-1", mock(MelCloudHomeAtaUnitListener.class));
+        for (int i = 0; i < 3; i++) {
+            handler.pollContext();
+        }
+        assertTrue(renewalStarted.await(5, TimeUnit.SECONDS), "failing polls should have requested a renewal");
+
+        // Act: unregistering resets the failure count, so three more failures request another renewal
+        handler.unregisterAtaUnitListener("unit-1");
+        handler.pollContext();
+        handler.registerAtaUnitListener("unit-1", mock(MelCloudHomeAtaUnitListener.class));
+        for (int i = 0; i < 3; i++) {
+            handler.pollContext();
+        }
+        verify(apiClient, timeout(5000).times(6)).fetchUserContext(ACCESS_TOKEN);
+        Thread.sleep(200);
+
+        // Assert
+        assertEquals(2, renewals.get());
+        releaseRenewal.countDown();
     }
 }

@@ -20,10 +20,10 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  *
  * <p>
  * {@link org.openhab.binding.melcloud.internal.home.handler.MelCloudHomeAccountHandler} treats this exception
- * differently from a plain {@link MelCloudCommException}: it maps to
- * {@link org.openhab.core.thing.ThingStatusDetail#CONFIGURATION_ERROR} (the user's credentials or the auth flow
- * itself are the problem) rather than {@link org.openhab.core.thing.ThingStatusDetail#COMMUNICATION_ERROR} (a
- * transient network/server problem, worth retrying).
+ * differently from a plain {@link MelCloudCommException}: the login is retried with an increasing delay, since the
+ * cause may be temporary but repeated logins must not burden the auth server. Only the subclass
+ * {@link MelCloudHomeCredentialsException} maps to
+ * {@link org.openhab.core.thing.ThingStatusDetail#CONFIGURATION_ERROR} and stops the retries.
  *
  * @author Bernd Weymann - Initial contribution
  */
