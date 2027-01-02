@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_ENERGY_CONSUMED;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_ERROR_CODE;
+import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_HOME_ACTUAL_FAN_SPEED;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_HOME_FAN_SPEED;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_HOME_OPERATION_MODE;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_HOME_ROOM_TEMPERATURE;
@@ -64,6 +65,8 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeApiClient;
@@ -227,6 +230,35 @@ class MelCloudHomeAtaUnitHandlerTest {
         assertEquals(new QuantityType<>(21.5, SIUnits.CELSIUS), callback.getState(CHANNEL_HOME_SET_TEMPERATURE));
         assertEquals(new DecimalType(3), callback.getState(CHANNEL_HOME_OPERATION_MODE));
         assertEquals(new DecimalType(2), callback.getState(CHANNEL_HOME_FAN_SPEED));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "Off,0", "One,1", "Five,5", "0,0", "3,3" })
+    void whenFanSpeedIsAutoThenActualFanSpeedChannelReportsTheRunningSpeed(String reported, int expected) {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+
+        // Act
+        handler.onAtaUnitUpdated(unitWithSettings("SetFanSpeed", "Auto", "ActualFanSpeed", reported));
+
+        // Assert
+        assertEquals(new DecimalType(0), callback.getState(CHANNEL_HOME_FAN_SPEED));
+        assertEquals(new DecimalType(expected), callback.getState(CHANNEL_HOME_ACTUAL_FAN_SPEED));
+    }
+
+    @Test
+    void whenActualFanSpeedIsUnknownThenChannelKeepsItsValueAndWhenAbsentThenItIsUndef() {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        handler.onAtaUnitUpdated(unitWithSettings("ActualFanSpeed", "Two"));
+
+        // Act + Assert
+        handler.onAtaUnitUpdated(unitWithSettings("ActualFanSpeed", "Turbo"));
+        assertEquals(new DecimalType(2), callback.getState(CHANNEL_HOME_ACTUAL_FAN_SPEED));
+        handler.onAtaUnitUpdated(unitWithSettings("SetFanSpeed", "Two"));
+        assertEquals(UnDefType.UNDEF, callback.getState(CHANNEL_HOME_ACTUAL_FAN_SPEED));
     }
 
     @Test

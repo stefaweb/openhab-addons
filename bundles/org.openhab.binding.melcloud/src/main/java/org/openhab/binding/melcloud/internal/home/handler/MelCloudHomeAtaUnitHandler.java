@@ -96,6 +96,9 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
             "Four", 4, "Five", 5);
     private static final Map<Integer, String> FAN_SPEED_CODE_TO_WORD = FAN_SPEED_WORD_TO_CODE.entrySet().stream()
             .collect(Collectors.toMap(Map.Entry::getValue, Map.Entry::getKey));
+    /** The actual speed is never "Auto", so unlike for the requested speed, 0 means that the fan is stopped. */
+    private static final Map<String, Integer> ACTUAL_FAN_SPEED_WORD_TO_CODE = Map.of("Off", 0, "One", 1, "Two", 2,
+            "Three", 3, "Four", 4, "Five", 5);
 
     /**
      * The MELCloud Home API has no numeric encoding for vane horizontal position; these codes are invented to mirror
@@ -381,6 +384,14 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
                 logger.debug("Unknown fan speed word '{}', skipping channel update", value);
             }
         }, () -> updateState(CHANNEL_HOME_FAN_SPEED, UnDefType.UNDEF));
+        unit.getActualFanSpeed().ifPresentOrElse(value -> {
+            Integer code = ACTUAL_FAN_SPEED_WORD_TO_CODE.get(value);
+            if (code != null) {
+                updateState(CHANNEL_HOME_ACTUAL_FAN_SPEED, new DecimalType(code));
+            } else {
+                logger.debug("Unknown actual fan speed word '{}', skipping channel update", value);
+            }
+        }, () -> updateState(CHANNEL_HOME_ACTUAL_FAN_SPEED, UnDefType.UNDEF));
         unit.getVaneHorizontalDirection().ifPresentOrElse(value -> {
             Integer code = VANE_HORIZONTAL_WORD_TO_CODE.get(value);
             if (code != null) {

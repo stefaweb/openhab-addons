@@ -188,6 +188,7 @@ because the endpoint they are read from fails intermittently.
 | set-temperature      | Number:Temperature  | Set temperature: Min = 10, Max = 40.                                                 | False     |
 | room-temperature     | Number:Temperature  | Room temperature.                                                                    | True      |
 | fan-speed            | Number              | Fan speed: "0" = Auto, "1" = One, "2" = Two, "3" = Three, "4" = Four, "5" = Five.    | False     |
+| actual-fan-speed     | Number              | Speed the fan is currently running at: "0" = Off, "1" to "5". Also reported while `fan-speed` is "Auto". | True |
 | vane-horizontal      | Number              | Vane Horizontal: "0" = Auto, "1" = Left, "2" = Left Centre, "3" = Centre, "4" = Right Centre, "5" = Right, "12" = Swing. | False |
 | vane-vertical        | Number              | Vane Vertical: "0" = Auto, "1" = One, "2" = Two, "3" = Three, "4" = Four, "5" = Five, "7" = Swing. | False |
 | outdoor-temperature  | Number:Temperature  | Outdoor temperature reported by the unit. Refreshed every 30 minutes.               | True      |

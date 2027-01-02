@@ -129,6 +129,12 @@
 				<type>melcloud:rssiDbm-channel</type>
 			</add-channel>
 		</instruction-set>
+
+		<instruction-set targetVersion="2">
+			<add-channel id="actual-fan-speed">
+				<type>melcloud:ataActualFanSpeed-channel</type>
+			</add-channel>
+		</instruction-set>
 	</thing-type>
 
 </update:update-descriptions>
