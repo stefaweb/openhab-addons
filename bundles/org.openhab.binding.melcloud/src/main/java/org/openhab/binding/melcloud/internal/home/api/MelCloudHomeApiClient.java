@@ -12,9 +12,6 @@
  */
 package org.openhab.binding.melcloud.internal.home.api;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -28,10 +25,20 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.HttpResponseException;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.StringRequestContent;
+import org.eclipse.jetty.http.HttpHeader;
+import org.eclipse.jetty.http.HttpMethod;
+import org.eclipse.jetty.http.HttpStatus;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeAtaControlRequest;
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeAtwControlRequest;
@@ -41,7 +48,6 @@ import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeTelemetryR
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeTrendSummaryReport;
 import org.openhab.binding.melcloud.internal.home.api.dto.MelCloudHomeUserContext;
 import org.openhab.binding.melcloud.internal.logging.SensitiveDataMasker;
-import org.openhab.core.io.net.http.HttpUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -110,6 +116,14 @@ public class MelCloudHomeApiClient {
     // A separate instance: control request bodies must serialize unset fields as JSON null rather than omitting
     // them (the server requires every control field to be present on every call).
     private final Gson controlGson = new GsonBuilder().serializeNulls().create();
+    private final HttpClient httpClient;
+
+    /**
+     * @param httpClient a started HTTP client, e.g. openHAB's shared one; its lifecycle stays with the caller
+     */
+    public MelCloudHomeApiClient(HttpClient httpClient) {
+        this.httpClient = httpClient;
+    }
 
     /**
      * Fetches every building (owned and guest) and their ATA/ATW units in one call.
@@ -198,7 +212,7 @@ public class MelCloudHomeApiClient {
                 + urlEncode(to) + "&interval=Hour&measure=" + urlEncode(measure);
         String body = get(url, accessToken);
         if (body.isBlank()) {
-            // 304 Not Modified is surfaced by HttpUtil as an empty body — no new data, not an error.
+            // 304 Not Modified is surfaced as an empty body — no new data, not an error.
             return Optional.empty();
         }
         Optional<MelCloudHomeMeasureValue> sample = parseJson(body, MelCloudHomeTelemetryResponse.class,
@@ -317,63 +331,69 @@ public class MelCloudHomeApiClient {
     }
 
     private String get(String url, String accessToken) throws MelCloudCommException {
-        Properties headers = new Properties();
-        headers.put("Authorization", "Bearer " + accessToken);
-        try {
-            String response = HttpUtil.executeUrl("GET", url, headers, null, null, TIMEOUT_MILLISECONDS);
-            if (logger.isTraceEnabled()) {
-                logger.trace("MELCloud Home BFF GET {} -> {}", SensitiveDataMasker.maskGuidsInUrl(url),
-                        response == null ? "" : SensitiveDataMasker.maskJson(response));
-            }
-            return response == null ? "" : response;
-        } catch (IOException e) {
-            throw new MelCloudCommException("Error occurred while calling " + SensitiveDataMasker.maskGuidsInUrl(url),
-                    e);
-        }
+        return execute(HttpMethod.GET, url, accessToken, null);
     }
 
     private void put(String url, String accessToken, String jsonBody) throws MelCloudCommException {
-        Properties headers = new Properties();
-        headers.put("Authorization", "Bearer " + accessToken);
-        try (InputStream content = new ByteArrayInputStream(jsonBody.getBytes(StandardCharsets.UTF_8))) {
-            if (logger.isTraceEnabled()) {
-                logger.trace("MELCloud Home BFF PUT {} body={}", SensitiveDataMasker.maskGuidsInUrl(url),
-                        SensitiveDataMasker.maskJson(jsonBody));
-            }
-            HttpUtil.executeUrl("PUT", url, headers, content, "application/json", TIMEOUT_MILLISECONDS);
-        } catch (IOException e) {
-            throw new MelCloudCommException("Error occurred while calling " + SensitiveDataMasker.maskGuidsInUrl(url),
-                    e);
-        }
+        execute(HttpMethod.PUT, url, accessToken, jsonBody);
     }
 
     private void post(String url, String accessToken, String jsonBody) throws MelCloudCommException {
-        Properties headers = new Properties();
-        headers.put("Authorization", "Bearer " + accessToken);
-        try (InputStream content = new ByteArrayInputStream(jsonBody.getBytes(StandardCharsets.UTF_8))) {
-            if (logger.isTraceEnabled()) {
-                logger.trace("MELCloud Home BFF POST {} body={}", SensitiveDataMasker.maskGuidsInUrl(url),
-                        SensitiveDataMasker.maskJson(jsonBody));
-            }
-            HttpUtil.executeUrl("POST", url, headers, content, "application/json", TIMEOUT_MILLISECONDS);
-        } catch (IOException e) {
-            throw new MelCloudCommException("Error occurred while calling " + SensitiveDataMasker.maskGuidsInUrl(url),
-                    e);
-        }
+        execute(HttpMethod.POST, url, accessToken, jsonBody);
     }
 
     private void delete(String url, String accessToken) throws MelCloudCommException {
-        Properties headers = new Properties();
-        headers.put("Authorization", "Bearer " + accessToken);
-        try {
-            if (logger.isTraceEnabled()) {
-                logger.trace("MELCloud Home BFF DELETE {}", SensitiveDataMasker.maskGuidsInUrl(url));
-            }
-            HttpUtil.executeUrl("DELETE", url, headers, null, null, TIMEOUT_MILLISECONDS);
-        } catch (IOException e) {
-            throw new MelCloudCommException("Error occurred while calling " + SensitiveDataMasker.maskGuidsInUrl(url),
-                    e);
+        execute(HttpMethod.DELETE, url, accessToken, null);
+    }
+
+    /**
+     * Executes a request and checks its HTTP status, so a rejected request is never mistaken for a successful one.
+     *
+     * @param jsonBody the request body, or {@code null} to send none
+     * @return the response body, or an empty string for 304 Not Modified
+     * @throws MelCloudCommException if the request fails or is answered with any other status than 2xx or 304
+     */
+    private String execute(HttpMethod method, String url, String accessToken, @Nullable String jsonBody)
+            throws MelCloudCommException {
+        String maskedUrl = SensitiveDataMasker.maskGuidsInUrl(url);
+        if (jsonBody != null && logger.isTraceEnabled()) {
+            logger.trace("MELCloud Home BFF {} {} body={}", method, maskedUrl, SensitiveDataMasker.maskJson(jsonBody));
         }
+        Request request = httpClient.newRequest(url).method(method)
+                .headers(headers -> headers.put(HttpHeader.AUTHORIZATION, "Bearer " + accessToken))
+                .timeout(TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
+        if (jsonBody != null) {
+            request.body(new StringRequestContent("application/json", jsonBody));
+        }
+        ContentResponse response;
+        try {
+            response = request.send();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MelCloudCommException("Interrupted while calling " + maskedUrl, e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof HttpResponseException rejected) {
+                // Jetty fails a 401 without a WWW-Authenticate header, as sent by this API, instead of returning it.
+                throw new MelCloudCommException(
+                        "HTTP " + rejected.getResponse().getStatus() + " received while calling " + maskedUrl, e);
+            }
+            throw new MelCloudCommException("Error occurred while calling " + maskedUrl, e);
+        } catch (TimeoutException e) {
+            throw new MelCloudCommException("Error occurred while calling " + maskedUrl, e);
+        }
+        int status = response.getStatus();
+        if (status == HttpStatus.NOT_MODIFIED_304) {
+            return "";
+        }
+        if (!HttpStatus.isSuccess(status)) {
+            throw new MelCloudCommException("HTTP " + status + " received while calling " + maskedUrl);
+        }
+        String body = response.getContentAsString();
+        if (logger.isTraceEnabled()) {
+            logger.trace("MELCloud Home BFF {} {} -> {}", method, maskedUrl,
+                    body == null ? "" : SensitiveDataMasker.maskJson(body));
+        }
+        return body == null ? "" : body;
     }
 
     private <T> T parseJson(String body, Class<T> type, String context) throws MelCloudCommException {
