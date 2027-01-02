@@ -134,15 +134,15 @@ class MelCloudHomeAtaUnitTest {
     }
 
     @Test
-    void whenOperationModeSettingIsMissingThenGetOperationModeDefaultsToHeat() {
+    void whenOperationModeSettingIsMissingThenGetOperationModeIsEmpty() {
         // Arrange
         MelCloudHomeAtaUnit unit = new MelCloudHomeAtaUnit();
 
         // Act
-        String operationMode = unit.getOperationMode();
+        Optional<String> operationMode = unit.getOperationMode();
 
         // Assert
-        assertEquals("Heat", operationMode);
+        assertEquals(Optional.empty(), operationMode);
     }
 
     @Test

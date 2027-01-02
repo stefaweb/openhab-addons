@@ -76,13 +76,12 @@ public class MelCloudHomeAtwUnit {
         return MelCloudHomeSettingsParser.findBoolean(settings, "InStandbyMode");
     }
 
-    public String getOperationStatus() {
-        return MelCloudHomeSettingsParser.findString(settings, "OperationMode").orElseGet(() -> "Stop");
+    public Optional<String> getOperationStatus() {
+        return MelCloudHomeSettingsParser.findString(settings, "OperationMode");
     }
 
-    public String getOperationModeZone1() {
-        return MelCloudHomeSettingsParser.findString(settings, "OperationModeZone1")
-                .orElseGet(() -> "HeatRoomTemperature");
+    public Optional<String> getOperationModeZone1() {
+        return MelCloudHomeSettingsParser.findString(settings, "OperationModeZone1");
     }
 
     public Optional<Double> getSetTemperatureZone1() {

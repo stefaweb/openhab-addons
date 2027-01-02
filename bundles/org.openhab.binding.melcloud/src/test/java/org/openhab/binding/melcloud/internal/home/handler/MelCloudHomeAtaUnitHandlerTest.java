@@ -941,4 +941,69 @@ class MelCloudHomeAtaUnitHandlerTest {
         // Assert
         assertEquals("5", handler.getThing().getProperties().get(PROPERTY_ATA_NUMBER_OF_FAN_SPEEDS));
     }
+
+    @Test
+    void whenOperationModeIsMissingFromSettingsThenChannelIsUpdatedWithUndef() {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+
+        // Act
+        handler.onAtaUnitUpdated(unitWithSettings("Power", "True"));
+
+        // Assert
+        assertEquals(UnDefType.UNDEF, callback.getState(CHANNEL_HOME_OPERATION_MODE));
+    }
+
+    @Test
+    void whenSetTemperatureIsBetweenTwoStepsThenItIsRounded() throws Exception {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        handler.onAtaUnitUpdated(unitWithSettings("Power", "True"));
+        ChannelUID channelUID = new ChannelUID(handler.getThing().getUID(), CHANNEL_HOME_SET_TEMPERATURE);
+
+        // Act
+        handler.handleCommand(channelUID, new DecimalType("21.3"));
+
+        // Assert
+        ArgumentCaptor<MelCloudHomeAtaControlRequest> captor = ArgumentCaptor
+                .forClass(MelCloudHomeAtaControlRequest.class);
+        verify(apiClient).controlAtaUnit(eq(ACCESS_TOKEN), eq(UNIT_ID), captor.capture());
+        assertEquals(21.5, captor.getValue().setTemperature);
+    }
+
+    @Test
+    void whenSetTemperatureIsOutsideTheSupportedRangeThenItIsNotSent() throws Exception {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        handler.onAtaUnitUpdated(unitWithSettings("Power", "True"));
+        ChannelUID channelUID = new ChannelUID(handler.getThing().getUID(), CHANNEL_HOME_SET_TEMPERATURE);
+
+        // Act
+        handler.handleCommand(channelUID, new DecimalType(9));
+        handler.handleCommand(channelUID, new DecimalType(32));
+
+        // Assert
+        verify(apiClient, never()).controlAtaUnit(any(), any(), any());
+    }
+
+    @Test
+    void whenTheThingIsInitializedAgainThenThePropertiesOfTheNewUnitAreWritten() {
+        // Arrange
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+        handler.initialize();
+        handler.onAtaUnitUpdated(unitWithSettings("Power", "True"));
+        MelCloudHomeAtaUnit newUnit = unitWithSettings("Power", "True");
+        newUnit.capabilities.numberOfFanSpeeds = 3;
+
+        // Act
+        handler.dispose();
+        handler.initialize();
+        handler.onAtaUnitUpdated(newUnit);
+
+        // Assert
+        assertEquals("3", handler.getThing().getProperties().get(PROPERTY_ATA_NUMBER_OF_FAN_SPEEDS));
+    }
 }

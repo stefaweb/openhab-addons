@@ -56,8 +56,8 @@ public class MelCloudHomeAtaUnit {
         return MelCloudHomeSettingsParser.findBoolean(settings, "Power");
     }
 
-    public String getOperationMode() {
-        return MelCloudHomeSettingsParser.findString(settings, "OperationMode").orElseGet(() -> "Heat");
+    public Optional<String> getOperationMode() {
+        return MelCloudHomeSettingsParser.findString(settings, "OperationMode");
     }
 
     public Optional<Double> getSetTemperature() {

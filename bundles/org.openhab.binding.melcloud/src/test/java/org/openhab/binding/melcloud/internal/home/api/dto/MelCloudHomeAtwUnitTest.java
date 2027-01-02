@@ -162,15 +162,15 @@ class MelCloudHomeAtwUnitTest {
     }
 
     @Test
-    void whenOperationModeSettingIsMissingThenGetOperationStatusDefaultsToStop() {
+    void whenOperationModeSettingIsMissingThenGetOperationStatusIsEmpty() {
         // Arrange
         MelCloudHomeAtwUnit unit = new MelCloudHomeAtwUnit();
 
         // Act
-        String operationStatus = unit.getOperationStatus();
+        Optional<String> operationStatus = unit.getOperationStatus();
 
         // Assert
-        assertEquals("Stop", operationStatus);
+        assertEquals(Optional.empty(), operationStatus);
     }
 
     @Test

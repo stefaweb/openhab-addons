@@ -188,7 +188,7 @@ because the endpoint they are read from fails intermittently.
 |----------------------|--------------------|---------------------------------------------------------------------------------------|-----------|
 | power                | Switch              | Power status of the unit.                                                            | False     |
 | operation-mode       | Number              | Operation mode: "1" = Heat, "2" = Dry, "3" = Cool, "7" = Fan, "8" = Automatic.       | False     |
-| set-temperature      | Number:Temperature  | Set temperature: Min = 10, Max = 40.                                                 | False     |
+| set-temperature      | Number:Temperature  | Set temperature, rounded to the step the unit supports. Ignored if out of its range. | False     |
 | room-temperature     | Number:Temperature  | Room temperature.                                                                    | True      |
 | fan-speed            | Number              | Fan speed: "0" = Auto, "1" = One, "2" = Two, "3" = Three, "4" = Four, "5" = Five.    | False     |
 | actual-fan-speed     | Number              | Speed the fan is currently running at: "0" = Off, "1" to "5". Also reported while `fan-speed` is "Auto". | True |

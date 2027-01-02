@@ -148,6 +148,11 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
     public void initialize() {
         logger.debug("Initializing {} handler.", getThing().getThingTypeUID());
         config = getConfigAs(MelCloudHomeUnitConfig.class);
+        // The unitId may have changed, so nothing known about the previous unit may be kept.
+        lastKnownUnit = null;
+        capabilitiesPropertiesSet = false;
+        sentCommands.clear();
+        recentCommands.clear();
         if (config.unitId.isBlank()) {
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "unitId is required");
             return;
@@ -260,8 +265,8 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
                 if (operationModeZone1 == null) {
                     return;
                 }
-                if (isRedundant(channelId, operationModeZone1,
-                        lastUnit != null && operationModeZone1.equals(lastUnit.getOperationModeZone1()))) {
+                if (isRedundant(channelId, operationModeZone1, lastUnit != null
+                        && lastUnit.getOperationModeZone1().filter(operationModeZone1::equals).isPresent())) {
                     logger.debug("Skipping zone1 operation mode command, unit already reports {}", operationModeZone1);
                     return;
                 }
@@ -320,7 +325,7 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
                 handler.getApiClient().controlAtwUnit(handler.getAccessToken(), unitId, request);
             } catch (MelCloudCommException e) {
                 sentCommands.remove(channelId, sentValue);
-                logger.debug("Command '{}' to channel '{}' failed, reason {}. ", command, channelUID, e.getMessage());
+                logger.warn("Command '{}' to channel '{}' failed: {}", command, channelUID, e.getMessage());
             }
         });
     }
@@ -377,8 +382,12 @@ public class MelCloudHomeAtwUnitHandler extends BaseThingHandler implements MelC
         updateStatus(ThingStatus.ONLINE);
         unit.getPower().ifPresentOrElse(value -> updateState(CHANNEL_POWER, OnOffType.from(value)),
                 () -> updateState(CHANNEL_POWER, UnDefType.UNDEF));
-        updateCodeState(CHANNEL_OPERATION_STATUS, OPERATION_STATUS_WORD_TO_CODE, unit.getOperationStatus());
-        updateCodeState(CHANNEL_ZONE1_OPERATION_MODE, ZONE_MODE_WORD_TO_CODE, unit.getOperationModeZone1());
+        unit.getOperationStatus().ifPresentOrElse(
+                value -> updateCodeState(CHANNEL_OPERATION_STATUS, OPERATION_STATUS_WORD_TO_CODE, value),
+                () -> updateState(CHANNEL_OPERATION_STATUS, UnDefType.UNDEF));
+        unit.getOperationModeZone1().ifPresentOrElse(
+                value -> updateCodeState(CHANNEL_ZONE1_OPERATION_MODE, ZONE_MODE_WORD_TO_CODE, value),
+                () -> updateState(CHANNEL_ZONE1_OPERATION_MODE, UnDefType.UNDEF));
         unit.getSetTemperatureZone1().ifPresentOrElse(
                 value -> updateState(CHANNEL_HOME_SET_TEMPERATURE_ZONE1, new QuantityType<>(value, SIUnits.CELSIUS)),
                 () -> updateState(CHANNEL_HOME_SET_TEMPERATURE_ZONE1, UnDefType.UNDEF));
