@@ -13,7 +13,11 @@
 package org.openhab.binding.melcloud.internal.home.websocket;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -177,5 +181,70 @@ class MelCloudHomeWebSocketListenerTest {
 
         // Assert
         assertEquals(List.of(false), openClosed);
+    }
+
+    @Test
+    void whenKeepAliveIsSentWithoutSessionThenNothingHappens() {
+        // Arrange
+        List<Boolean> openClosed = new ArrayList<>();
+        MelCloudHomeWebSocketListener listener = newListener(new ArrayList<>(), openClosed);
+
+        // Act
+        listener.sendKeepAlive();
+
+        // Assert
+        assertEquals(List.of(), openClosed);
+    }
+
+    @Test
+    void whenPingsAreAnsweredThenConnectionIsKept() {
+        // Arrange
+        List<Boolean> openClosed = new ArrayList<>();
+        MelCloudHomeWebSocketListener listener = newListener(new ArrayList<>(), openClosed);
+        Session session = mock(Session.class);
+        listener.onWebSocketOpen(session);
+
+        // Act
+        listener.sendKeepAlive();
+        listener.onWebSocketPong(ByteBuffer.allocate(0));
+        listener.sendKeepAlive();
+
+        // Assert
+        verify(session, times(2)).sendPing(any(), any());
+        verify(session, never()).disconnect();
+        assertEquals(List.of(true), openClosed);
+    }
+
+    @Test
+    void whenPingIsNotAnsweredThenConnectionIsDropped() {
+        // Arrange
+        List<Boolean> openClosed = new ArrayList<>();
+        MelCloudHomeWebSocketListener listener = newListener(new ArrayList<>(), openClosed);
+        Session session = mock(Session.class);
+        listener.onWebSocketOpen(session);
+
+        // Act
+        listener.sendKeepAlive();
+        listener.sendKeepAlive();
+
+        // Assert
+        verify(session, times(1)).sendPing(any(), any());
+        verify(session).disconnect();
+        assertEquals(List.of(true, false), openClosed);
+    }
+
+    @Test
+    void whenSessionIsClosedThenNoPingIsSent() {
+        // Arrange
+        MelCloudHomeWebSocketListener listener = newListener(new ArrayList<>(), new ArrayList<>());
+        Session session = mock(Session.class);
+        listener.onWebSocketOpen(session);
+        listener.onWebSocketClose(1001, "Connection Idle Timeout");
+
+        // Act
+        listener.sendKeepAlive();
+
+        // Assert
+        verify(session, never()).sendPing(any(), any());
     }
 }

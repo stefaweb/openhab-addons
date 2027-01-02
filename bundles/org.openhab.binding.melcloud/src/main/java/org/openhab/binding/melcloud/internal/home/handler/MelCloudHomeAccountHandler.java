@@ -76,6 +76,8 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
     private static final long REALTIME_RECONNECT_INITIAL_SECONDS = 5;
     private static final long REALTIME_RECONNECT_MAX_SECONDS = 300;
     private static final long REALTIME_CONNECT_TIMEOUT_SECONDS = 10;
+    /** Must be well below the 5 minutes idle timeout of the WebSocket client. */
+    private static final long REALTIME_KEEP_ALIVE_SECONDS = 60;
     private static final int POLL_FAILURES_BEFORE_OFFLINE = 3;
 
     private final Logger logger = LoggerFactory.getLogger(MelCloudHomeAccountHandler.class);
@@ -99,7 +101,9 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
     private final Object authRoundLock = new Object();
 
     private volatile @Nullable WebSocketClient webSocketClient;
+    private volatile @Nullable MelCloudHomeWebSocketListener realtimeListener;
     private volatile boolean realtimeConnected;
+    private volatile @Nullable ScheduledFuture<?> realtimeKeepAliveFuture;
     private volatile @Nullable ScheduledFuture<?> realtimeDebounceFuture;
     private volatile @Nullable ScheduledFuture<?> realtimeReconnectFuture;
     private volatile long realtimeReconnectDelaySeconds = REALTIME_RECONNECT_INITIAL_SECONDS;
@@ -444,6 +448,7 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
             URI uri = apiClient.buildWebSocketUri(hash);
             MelCloudHomeWebSocketListener listener = new MelCloudHomeWebSocketListener(this::onRealtimeDeltaReceived,
                     () -> onRealtimeConnected(generation), () -> onRealtimeDisconnected(generation));
+            realtimeListener = listener;
             Future<Session> sessionFuture = client.connect(listener, uri);
             try {
                 sessionFuture.get(REALTIME_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -469,14 +474,29 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         }
         realtimeConnected = true;
         realtimeReconnectDelaySeconds = REALTIME_RECONNECT_INITIAL_SECONDS;
+        cancelRealtimeKeepAlive();
+        realtimeKeepAliveFuture = scheduler.scheduleWithFixedDelay(this::sendRealtimeKeepAlive,
+                REALTIME_KEEP_ALIVE_SECONDS, REALTIME_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private void sendRealtimeKeepAlive() {
+        MelCloudHomeWebSocketListener listener = realtimeListener;
+        if (!realtimeConnected || listener == null) {
+            cancelRealtimeKeepAlive();
+            return;
+        }
+        listener.sendKeepAlive();
     }
 
     private void onRealtimeDisconnected(long generation) {
         if (generation != realtimeGeneration.get()) {
             return;
         }
+        // Jetty reports a failure as an error followed by a close, so only the first one is logged.
+        boolean wasConnected = realtimeConnected;
         realtimeConnected = false;
-        if (!disposed) {
+        cancelRealtimeKeepAlive();
+        if (wasConnected && !disposed) {
             logger.info("MELCloud Home realtime connection lost; reconnecting (polling continues meanwhile)");
         }
         scheduleRealtimeReconnect();
@@ -575,11 +595,21 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         }
     }
 
+    private void cancelRealtimeKeepAlive() {
+        ScheduledFuture<?> future = realtimeKeepAliveFuture;
+        if (future != null) {
+            future.cancel(false);
+            realtimeKeepAliveFuture = null;
+        }
+    }
+
     private void stopWebSocketClient() {
         WebSocketClient client = webSocketClient;
         webSocketClient = null;
         realtimeConnected = false;
         realtimeGeneration.incrementAndGet();
+        cancelRealtimeKeepAlive();
+        realtimeListener = null;
         if (client != null) {
             try {
                 client.stop();
