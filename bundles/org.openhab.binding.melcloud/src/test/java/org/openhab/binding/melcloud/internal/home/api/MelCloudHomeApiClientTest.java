@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -215,6 +216,45 @@ class MelCloudHomeApiClientTest {
                 Instant.parse("2027-01-02T07:00:00Z"), MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED));
         assertEquals(Optional.empty(), client.fetchEnergyKwhOfHour(ACCESS_TOKEN, UNIT_ID,
                 Instant.parse("2027-01-02T05:00:00Z"), MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED));
+    }
+
+    @Test
+    void whenTheEnergyOfTheCurrentHourIsFetchedAgainThenTheWindowStartsAtAnotherMinuteBeforeTheHour()
+            throws MelCloudCommException {
+        // Arrange: the server caches its answer by the start of the window, and truncates the hour the window starts in
+        mockGetResponse("{\"measureData\":[{\"type\":\"cumulativeEnergyConsumedSinceLastUpload\",\"values\":["
+                + "{\"time\":\"2027-01-02 07:00:00.000000000\",\"value\":\"200.0\"},"
+                + "{\"time\":\"2027-01-02 08:00:00.000000000\",\"value\":\"1000.0\"}]}]}");
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+
+        // Act
+        Optional<Double> first = client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID,
+                Instant.parse("2027-01-02T08:00:00Z"), Instant.parse("2027-01-02T08:00:30Z"),
+                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED);
+        Optional<Double> second = client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID,
+                Instant.parse("2027-01-02T08:00:00Z"), Instant.parse("2027-01-02T08:59:30Z"),
+                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED);
+
+        // Assert
+        verify(httpClient, times(2)).newRequest(urlCaptor.capture());
+        assertTrue(urlCaptor.getAllValues().get(0).contains("from=2027-01-02+07%3A59&"));
+        assertTrue(urlCaptor.getAllValues().get(1).contains("from=2027-01-02+07%3A00&"));
+        assertEquals(Optional.of(1.0), first);
+        assertEquals(Optional.of(1.0), second);
+    }
+
+    @Test
+    void whenTheEnergyOfAnHourIsFetchedThenTheWindowStartsBeforeThatHour() throws MelCloudCommException {
+        // Arrange
+        mockGetResponse("");
+        Instant hourStart = Instant.parse("2027-01-02T07:00:00Z");
+
+        // Act
+        client.fetchEnergyKwhOfHour(ACCESS_TOKEN, UNIT_ID, hourStart,
+                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED);
+
+        // Assert
+        assertTrue(requestedUrl().contains("from=2027-01-02+06%3A"));
     }
 
     @Test

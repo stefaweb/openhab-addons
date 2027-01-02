@@ -1,6 +1,6 @@
 # MELCloud Binding 5.3.0 - Custom Build
 
-This branch contains the MELCloud binding of openHAB 5.3.0 with twelve additional changes for **MELCloud Home**.
+This branch contains the MELCloud binding of openHAB 5.3.0 with thirteen additional changes for **MELCloud Home**.
 It is a personal build, not an official openHAB release.
 
 - Base: tag `5.3.0` of [openhab/openhab-addons](https://github.com/openhab/openhab-addons).
@@ -24,6 +24,7 @@ It is a personal build, not an official openHAB release.
 | 10  | Requests can overtake each other     | Bug fix | `melcloud-home-request-order`        | Not submitted                                                       |
 | 11  | Energy of the last hour              | New     | `melcloud-home-last-hour-energy`     | Not submitted                                                       |
 | 12  | Minor issues                         | Bug fix | `melcloud-home-minor-fixes`          | Not submitted                                                       |
+| 13  | Energy of the current hour is frozen | Bug fix | `melcloud-home-current-hour-energy`  | Not submitted                                                       |
 
 ## Changes
 
@@ -114,6 +115,12 @@ It is a personal build, not an official openHAB release.
 - Everything known about the previous unit is discarded when the `unitId` is changed.
 - Credentials are only submitted over HTTPS.
 - **Verified:** unit tests only.
+
+### 13. Energy of the Current Hour Is Frozen
+
+- **Problem:** `energy-consumed` keeps the first value of the hour, or stays `UNDEF`, because the server caches its answer by the start of the requested window, and the binding always asks from the full hour.
+- **Change:** the window starts 1 to 60 minutes before the hour, depending on the current minute. The additional hour in the answer is ignored. Also applies to `energy-consumed-last-hour` and to the energy channels of Air-to-Water units.
+- **Verified:** caching observed on the server, otherwise unit tests only.
 
 ## Differences to the Separate Branches
 

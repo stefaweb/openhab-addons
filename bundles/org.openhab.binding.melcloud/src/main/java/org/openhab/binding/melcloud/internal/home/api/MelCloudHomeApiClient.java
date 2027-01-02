@@ -206,8 +206,8 @@ public class MelCloudHomeApiClient {
     public Optional<Double> fetchLatestEnergyKwh(String accessToken, String unitId, Instant from, Instant to,
             String measure) throws MelCloudCommException {
         int divisor = kwhDivisor(measure);
-        Optional<MelCloudHomeMeasureValue> sample = fetchEnergy(accessToken, unitId, from, to, measure)
-                .flatMap(MelCloudHomeTelemetryResponse::getLatestSample);
+        Optional<MelCloudHomeMeasureValue> sample = fetchEnergy(accessToken, unitId, uncachedStart(from, to), to,
+                measure).flatMap(MelCloudHomeTelemetryResponse::getLatestSample);
         if (sample.isEmpty()) {
             return Optional.empty();
         }
@@ -232,11 +232,22 @@ public class MelCloudHomeApiClient {
     public Optional<Double> fetchEnergyKwhOfHour(String accessToken, String unitId, Instant hourStart, String measure)
             throws MelCloudCommException {
         int divisor = kwhDivisor(measure);
-        return fetchEnergy(accessToken, unitId, hourStart, hourStart.plus(1, ChronoUnit.HOURS), measure)
+        return fetchEnergy(accessToken, unitId, uncachedStart(hourStart, Instant.now()),
+                hourStart.plus(1, ChronoUnit.HOURS), measure)
                 .flatMap(response -> response.getSamples().stream()
                         .filter(sample -> parseBucketStart(sample.time).filter(hourStart::equals).isPresent())
                         .findFirst())
                 .flatMap(sample -> toKwh(sample, divisor));
+    }
+
+    /**
+     * Moves the start of an energy query to 1 to 60 minutes before the hour, depending on the minute of the query. The
+     * server caches its answer by the start of the window, regardless of the end, so a fixed start would return the
+     * first answer of the hour again and again. A start within an hour would truncate the bucket of that hour, so it is
+     * only ever moved back; callers ignore the additional bucket.
+     */
+    private static Instant uncachedStart(Instant from, Instant now) {
+        return from.minus(1 + now.atOffset(ZoneOffset.UTC).getMinute(), ChronoUnit.MINUTES);
     }
 
     private static int kwhDivisor(String measure) throws MelCloudCommException {
