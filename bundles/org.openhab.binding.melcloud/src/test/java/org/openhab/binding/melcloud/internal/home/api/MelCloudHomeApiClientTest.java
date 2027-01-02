@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -196,6 +197,45 @@ class MelCloudHomeApiClientTest {
 
         // Assert
         assertTrue(latest.isEmpty());
+    }
+
+    @Test
+    void whenTheEnergyOfTheCurrentHourIsFetchedAgainThenTheWindowStartsAtAnotherMinuteBeforeTheHour()
+            throws MelCloudCommException {
+        // Arrange: the server caches its answer by the start of the window, and truncates the hour the window starts in
+        mockGetResponse("{\"measureData\":[{\"type\":\"cumulativeEnergyConsumedSinceLastUpload\",\"values\":["
+                + "{\"time\":\"2027-01-02 07:00:00.000000000\",\"value\":\"200.0\"},"
+                + "{\"time\":\"2027-01-02 08:00:00.000000000\",\"value\":\"1000.0\"}]}]}");
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+
+        // Act
+        Optional<Double> first = client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID,
+                Instant.parse("2027-01-02T08:00:00Z"), Instant.parse("2027-01-02T08:00:30Z"),
+                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED);
+        Optional<Double> second = client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID,
+                Instant.parse("2027-01-02T08:00:00Z"), Instant.parse("2027-01-02T08:59:30Z"),
+                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED);
+
+        // Assert
+        MockedStatic<HttpUtil> mock = httpUtilMock;
+        assertNotNull(mock);
+        mock.verify(() -> HttpUtil.executeUrl(eq("GET"), urlCaptor.capture(), any(Properties.class), any(), any(),
+                anyInt()), times(2));
+        assertTrue(urlCaptor.getAllValues().get(0).contains("from=2027-01-02+07%3A59&"));
+        assertTrue(urlCaptor.getAllValues().get(1).contains("from=2027-01-02+07%3A00&"));
+        assertEquals(Optional.of(1.0), first);
+        assertEquals(Optional.of(1.0), second);
+    }
+
+    @Test
+    void whenTheBucketOfAPreviousHourHasSecondsThenFetchLatestEnergyKwhReturnsEmpty() throws MelCloudCommException {
+        // Arrange: the format the endpoint really uses
+        mockGetResponse(energyResponse("interval_energy_consumed", previousHour() + ":00.000000000", "0.8"));
+        Instant now = Instant.now();
+
+        // Act & Assert
+        assertTrue(client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID, now.truncatedTo(ChronoUnit.HOURS), now,
+                MelCloudHomeApiClient.MEASURE_ATW_INTERVAL_ENERGY_CONSUMED).isEmpty());
     }
 
     @Test

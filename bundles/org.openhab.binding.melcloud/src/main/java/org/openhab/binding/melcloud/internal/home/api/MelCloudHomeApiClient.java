@@ -92,6 +92,7 @@ public class MelCloudHomeApiClient {
 
     private static final int TIMEOUT_MILLISECONDS = 10000;
 
+    private static final int ENERGY_TIMESTAMP_LENGTH = "yyyy-MM-dd HH:mm".length();
     private static final DateTimeFormatter ENERGY_TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(ZoneOffset.UTC);
     // The trend summary endpoint expects a literal 7-digit fractional-second suffix; the reference implementation
@@ -192,8 +193,8 @@ public class MelCloudHomeApiClient {
         if (divisor == null) {
             throw new MelCloudCommException("Unknown energy measure: " + measure);
         }
-        String url = TELEMETRY_ENERGY_URL_TEMPLATE.formatted(unitId) + "?from=" + urlEncode(from) + "&to="
-                + urlEncode(to) + "&interval=Hour&measure=" + urlEncode(measure);
+        String url = TELEMETRY_ENERGY_URL_TEMPLATE.formatted(unitId) + "?from=" + urlEncode(uncachedStart(from, to))
+                + "&to=" + urlEncode(to) + "&interval=Hour&measure=" + urlEncode(measure);
         String body = get(url, accessToken);
         if (body.isBlank()) {
             // 304 Not Modified is surfaced by HttpUtil as an empty body — no new data, not an error.
@@ -218,6 +219,16 @@ public class MelCloudHomeApiClient {
     }
 
     /**
+     * Moves the start of an energy query to 1 to 60 minutes before the hour, depending on the minute of the query. The
+     * server caches its answer by the start of the window, regardless of the end, so a fixed start would return the
+     * first answer of the hour again and again. A start within an hour would truncate the bucket of that hour, so it is
+     * only ever moved back; callers ignore the additional bucket.
+     */
+    private static Instant uncachedStart(Instant from, Instant now) {
+        return from.minus(1 + now.atOffset(ZoneOffset.UTC).getMinute(), ChronoUnit.MINUTES);
+    }
+
+    /**
      * Whether a sample's bucket belongs to the interval the caller asked for. The wire reports UTC wall-clock bucket
      * starts; a timestamp that cannot be parsed is accepted, so a format change cannot silently drop energy data.
      *
@@ -226,9 +237,11 @@ public class MelCloudHomeApiClient {
      * @return whether the bucket starts within the hour that contains {@code to}
      */
     private static boolean isCurrentInterval(String time, Instant to) {
+        // The wire appends seconds and a fraction, e.g. 2027-01-01 10:00:00.000000000.
+        String minutes = time.length() > ENERGY_TIMESTAMP_LENGTH ? time.substring(0, ENERGY_TIMESTAMP_LENGTH) : time;
         Instant bucketStart;
         try {
-            bucketStart = LocalDateTime.parse(time, ENERGY_TIMESTAMP_FORMAT).toInstant(ZoneOffset.UTC);
+            bucketStart = LocalDateTime.parse(minutes, ENERGY_TIMESTAMP_FORMAT).toInstant(ZoneOffset.UTC);
         } catch (DateTimeParseException e) {
             return true;
         }
