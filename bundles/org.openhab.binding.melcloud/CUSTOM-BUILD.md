@@ -1,6 +1,6 @@
 # MELCloud Binding 5.3.0 - Custom Build
 
-This branch contains the MELCloud binding of openHAB 5.3.0 with six additional changes for **MELCloud Home**.
+This branch contains the MELCloud binding of openHAB 5.3.0 with seven additional changes for **MELCloud Home**.
 It is a personal build, not an official openHAB release.
 
 - Base: tag `5.3.0` of [openhab/openhab-addons](https://github.com/openhab/openhab-addons).
@@ -18,6 +18,7 @@ It is a personal build, not an official openHAB release.
 | 4   | Polling stops on unexpected data     | Bug fix | `melcloud-home-poll-unexpected-data` | Not submitted                                                       |
 | 5   | Actual fan speed                     | New     | `melcloud-home-actual-fan-speed`     | Not submitted                                                       |
 | 6   | Idle realtime connection is closed   | Bug fix | `melcloud-home-keep-alive`           | Not submitted                                                       |
+| 7   | Disconnected unit stays online       | Bug fix | `melcloud-home-disconnected-unit`    | Not submitted                                                       |
 
 ## Changes
 
@@ -63,6 +64,14 @@ It is a personal build, not an official openHAB release.
 - **Change:** a ping is sent every 60 seconds. If the previous ping is unanswered, the connection is dropped and reopened. A lost connection is logged once instead of twice.
 - **Limits:** the server may still close the connection for its own reasons.
 - **Verified:** unit tests, a local test server, and the MELCloud Home server answers the ping. The effect over a whole night is still to be confirmed.
+
+### 7. Disconnected Unit Stays Online
+
+- **Symptom:** a unit that lost its connection, e.g. its Wi-Fi, stays online and shows old values.
+- **Cause:** the server keeps returning the last known state together with `isConnected: false`, but the binding did not read this flag.
+- **Change:** the thing goes offline (`COMMUNICATION_ERROR`) and its channels keep their last state until the unit is connected again. Without the flag, nothing changes.
+- **Limits:** the delay depends on when the server notices the disconnection. Commands are still sent to a disconnected unit.
+- **Verified:** unit tests only. The effect has not been observed in use yet.
 
 ## Differences to the Separate Branches
 
