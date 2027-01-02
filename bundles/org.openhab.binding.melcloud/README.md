@@ -121,6 +121,9 @@ A change on their side can break the MELCloud Home Things until the binding is a
 Unlike MELCloud Things, MELCloud Home Things have no `pollingInterval` config parameter.
 The `home-account` bridge centrally polls every registered unit's state every 60 seconds; each unit additionally polls its own energy/outdoor-temperature/Wi-Fi signal telemetry (`energy-consumed`/`energy-produced`/`outdoor-temperature` channels, and `rssi`/`rssi-dbm` on Air-to-Air units) every 30 minutes, since that data changes slowly.
 The energy channels report the bucket of the current hour, so they show a partial value while the hour is still running and `UNDEF` until the current hour has data.
+As they are not read again after the hour has ended, they miss its last minutes and must not be added up.
+For Air-to-Air units, `energy-consumed-last-hour` reports the complete value of the previous hour instead.
+It is read twice per hour, so use one value per hour when adding them up. It is `UNDEF` if the server has no data for that hour.
 
 ## Channels
 
@@ -193,6 +196,7 @@ because the endpoint they are read from fails intermittently.
 | vane-vertical        | Number              | Vane Vertical: "0" = Auto, "1" = One, "2" = Two, "3" = Three, "4" = Four, "5" = Five, "7" = Swing. | False |
 | outdoor-temperature  | Number:Temperature  | Outdoor temperature reported by the unit. Refreshed every 30 minutes.               | True      |
 | energy-consumed      | Number:Energy       | Energy consumed in the current hour, in kWh. Refreshed every 30 minutes.            | True      |
+| energy-consumed-last-hour | Number:Energy   | Energy consumed in the last completed hour, in kWh. Refreshed every 30 minutes.     | True      |
 | rssi                 | Number              | Wi-Fi signal quality (openHAB's built-in `system.signal-strength` channel, 0 = no signal to 4 = excellent). Refreshed every 30 minutes. | True |
 | rssi-dbm             | Number:Power        | Received Wi-Fi signal strength in dBm. Refreshed every 30 minutes.                  | True      |
 | is-in-error          | Switch              | Whether the unit is currently reporting an error.                                    | True      |

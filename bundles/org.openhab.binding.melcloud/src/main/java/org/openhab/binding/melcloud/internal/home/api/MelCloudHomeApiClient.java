@@ -100,6 +100,7 @@ public class MelCloudHomeApiClient {
 
     private static final int TIMEOUT_MILLISECONDS = 10000;
 
+    private static final int ENERGY_TIMESTAMP_LENGTH = "yyyy-MM-dd HH:mm".length();
     private static final DateTimeFormatter ENERGY_TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(ZoneOffset.UTC);
     // The trend summary endpoint expects a literal 7-digit fractional-second suffix; the reference implementation
@@ -204,19 +205,9 @@ public class MelCloudHomeApiClient {
      */
     public Optional<Double> fetchLatestEnergyKwh(String accessToken, String unitId, Instant from, Instant to,
             String measure) throws MelCloudCommException {
-        Integer divisor = MEASURE_TO_KWH_DIVISOR.get(measure);
-        if (divisor == null) {
-            throw new MelCloudCommException("Unknown energy measure: " + measure);
-        }
-        String url = TELEMETRY_ENERGY_URL_TEMPLATE.formatted(unitId) + "?from=" + urlEncode(from) + "&to="
-                + urlEncode(to) + "&interval=Hour&measure=" + urlEncode(measure);
-        String body = get(url, accessToken);
-        if (body.isBlank()) {
-            // 304 Not Modified is surfaced as an empty body — no new data, not an error.
-            return Optional.empty();
-        }
-        Optional<MelCloudHomeMeasureValue> sample = parseJson(body, MelCloudHomeTelemetryResponse.class,
-                "energy telemetry response").getLatestSample();
+        int divisor = kwhDivisor(measure);
+        Optional<MelCloudHomeMeasureValue> sample = fetchEnergy(accessToken, unitId, from, to, measure)
+                .flatMap(MelCloudHomeTelemetryResponse::getLatestSample);
         if (sample.isEmpty()) {
             return Optional.empty();
         }
@@ -226,9 +217,65 @@ public class MelCloudHomeApiClient {
                     measure);
             return Optional.empty();
         }
+        return toKwh(latest, divisor);
+    }
+
+    /**
+     * Fetches the energy reading of one specific hour, normalized to kWh. Once the hour has ended, this is its complete
+     * consumption, apart from data the unit uploads later.
+     *
+     * @param hourStart the start of the hour
+     * @param measure one of this class's {@code MEASURE_*} constants
+     * @return the value in kWh, or empty if the server has no data for that hour
+     * @throws MelCloudCommException if the request fails, the response cannot be parsed, or {@code measure} is unknown
+     */
+    public Optional<Double> fetchEnergyKwhOfHour(String accessToken, String unitId, Instant hourStart, String measure)
+            throws MelCloudCommException {
+        int divisor = kwhDivisor(measure);
+        return fetchEnergy(accessToken, unitId, hourStart, hourStart.plus(1, ChronoUnit.HOURS), measure)
+                .flatMap(response -> response.getSamples().stream()
+                        .filter(sample -> parseBucketStart(sample.time).filter(hourStart::equals).isPresent())
+                        .findFirst())
+                .flatMap(sample -> toKwh(sample, divisor));
+    }
+
+    private static int kwhDivisor(String measure) throws MelCloudCommException {
+        Integer divisor = MEASURE_TO_KWH_DIVISOR.get(measure);
+        if (divisor == null) {
+            throw new MelCloudCommException("Unknown energy measure: " + measure);
+        }
+        return divisor;
+    }
+
+    private Optional<MelCloudHomeTelemetryResponse> fetchEnergy(String accessToken, String unitId, Instant from,
+            Instant to, String measure) throws MelCloudCommException {
+        String url = TELEMETRY_ENERGY_URL_TEMPLATE.formatted(unitId) + "?from=" + urlEncode(from) + "&to="
+                + urlEncode(to) + "&interval=Hour&measure=" + urlEncode(measure);
+        String body = get(url, accessToken);
+        if (body.isBlank()) {
+            // 304 Not Modified is surfaced as an empty body — no new data, not an error.
+            return Optional.empty();
+        }
+        return Optional.of(parseJson(body, MelCloudHomeTelemetryResponse.class, "energy telemetry response"));
+    }
+
+    private static Optional<Double> toKwh(MelCloudHomeMeasureValue sample, int divisor) {
         try {
-            return Optional.of(Double.parseDouble(latest.value) / divisor);
+            return Optional.of(Double.parseDouble(sample.value) / divisor);
         } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Parses a bucket start, which the wire reports in UTC, with or without seconds and a fraction, e.g.
+     * {@code 2027-01-01 10:00:00.000000000}.
+     */
+    private static Optional<Instant> parseBucketStart(String time) {
+        String minutes = time.length() > ENERGY_TIMESTAMP_LENGTH ? time.substring(0, ENERGY_TIMESTAMP_LENGTH) : time;
+        try {
+            return Optional.of(LocalDateTime.parse(minutes, ENERGY_TIMESTAMP_FORMAT).toInstant(ZoneOffset.UTC));
+        } catch (DateTimeParseException e) {
             return Optional.empty();
         }
     }
@@ -242,13 +289,8 @@ public class MelCloudHomeApiClient {
      * @return whether the bucket starts within the hour that contains {@code to}
      */
     private static boolean isCurrentInterval(String time, Instant to) {
-        Instant bucketStart;
-        try {
-            bucketStart = LocalDateTime.parse(time, ENERGY_TIMESTAMP_FORMAT).toInstant(ZoneOffset.UTC);
-        } catch (DateTimeParseException e) {
-            return true;
-        }
-        return !bucketStart.isBefore(to.truncatedTo(ChronoUnit.HOURS));
+        return parseBucketStart(time).map(bucketStart -> !bucketStart.isBefore(to.truncatedTo(ChronoUnit.HOURS)))
+                .orElse(true);
     }
 
     /**

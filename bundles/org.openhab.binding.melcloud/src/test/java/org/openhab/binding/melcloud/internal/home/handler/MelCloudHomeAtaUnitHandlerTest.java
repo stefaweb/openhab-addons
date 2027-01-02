@@ -25,6 +25,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_ENERGY_CONSUMED;
+import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_ENERGY_CONSUMED_LAST_HOUR;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_ERROR_CODE;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_HOME_ACTUAL_FAN_SPEED;
 import static org.openhab.binding.melcloud.internal.MelCloudBindingConstants.CHANNEL_HOME_FAN_SPEED;
@@ -796,6 +797,20 @@ class MelCloudHomeAtaUnitHandlerTest {
 
         // Assert
         assertEquals(new QuantityType<>(1.5, Units.KILOWATT_HOUR), callback.getState(CHANNEL_ENERGY_CONSUMED));
+    }
+
+    @Test
+    void whenThePreviousHourHasEnergyDataThenTheLastHourChannelIsUpdated() throws Exception {
+        // Arrange: the API client hands out kWh, so the value is published on the channel unchanged
+        when(apiClient.fetchEnergyKwhOfHour(eq(ACCESS_TOKEN), eq(UNIT_ID), any(), any())).thenReturn(Optional.of(1.5));
+        MelCloudHomeAtaUnitHandler handler = createHandler(UNIT_ID, true, ThingStatus.ONLINE);
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        assertEquals(new QuantityType<>(1.5, Units.KILOWATT_HOUR),
+                callback.getState(CHANNEL_ENERGY_CONSUMED_LAST_HOUR));
     }
 
     @Test

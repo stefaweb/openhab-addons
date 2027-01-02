@@ -491,7 +491,7 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
             return;
         }
         Instant to = Instant.now();
-        // The channels carry the latest interval reading, so the query covers exactly the current hour: an hour the
+        // These channels carry the latest interval reading, so the query covers exactly the current hour: an hour the
         // endpoint omits as empty must not fall back to an older bucket.
         Instant from = to.truncatedTo(ChronoUnit.HOURS);
         MelCloudHomeRequestPacer pacer = handler.getRequestPacer();
@@ -499,7 +499,15 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
                 pacer.scheduleAsync(unlessStopped(generation,
                         () -> handler.getApiClient().fetchLatestEnergyKwh(accessToken, config.unitId, from, to,
                                 MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED))))
-                .whenComplete((energyKwh, error) -> publishEnergyKwh(generation, energyKwh, error));
+                .whenComplete(
+                        (energyKwh, error) -> publishEnergyKwh(generation, CHANNEL_ENERGY_CONSUMED, energyKwh, error));
+        track(generation,
+                pacer.scheduleAsync(unlessStopped(generation,
+                        () -> handler.getApiClient().fetchEnergyKwhOfHour(accessToken, config.unitId,
+                                from.minus(1, ChronoUnit.HOURS),
+                                MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED))))
+                .whenComplete((energyKwh, error) -> publishEnergyKwh(generation, CHANNEL_ENERGY_CONSUMED_LAST_HOUR,
+                        energyKwh, error));
         track(generation, pacer.scheduleAsync(unlessStopped(generation,
                 () -> handler.getApiClient().fetchLatestOutdoorTemperature(accessToken, config.unitId, from, to))))
                 .whenComplete((temperature, error) -> publishOutdoorTemperature(generation, temperature, error));
@@ -556,11 +564,12 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
     }
 
     /**
-     * Publishes the paced energy telemetry result: the bucket of the current hour, in kWh.
+     * Publishes a paced energy telemetry result: the bucket of one hour, in kWh.
      *
      * @param generation the poll round the result belongs to
      */
-    private void publishEnergyKwh(long generation, @Nullable Optional<Double> energyKwh, @Nullable Throwable error) {
+    private void publishEnergyKwh(long generation, String channelId, @Nullable Optional<Double> energyKwh,
+            @Nullable Throwable error) {
         if (isSuperseded(generation, error)) {
             return;
         }
@@ -568,9 +577,8 @@ public class MelCloudHomeAtaUnitHandler extends BaseThingHandler implements MelC
             logTelemetryFailure(error);
             return;
         }
-        energyKwh.ifPresentOrElse(
-                kwh -> updateState(CHANNEL_ENERGY_CONSUMED, new QuantityType<>(kwh, Units.KILOWATT_HOUR)),
-                () -> updateState(CHANNEL_ENERGY_CONSUMED, UnDefType.UNDEF));
+        energyKwh.ifPresentOrElse(kwh -> updateState(channelId, new QuantityType<>(kwh, Units.KILOWATT_HOUR)),
+                () -> updateState(channelId, UnDefType.UNDEF));
     }
 
     /**

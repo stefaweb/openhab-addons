@@ -22,6 +22,7 @@
 			<channel id="vane-vertical" typeId="ataVaneVertical-channel"/>
 			<channel id="outdoor-temperature" typeId="system.outdoor-temperature"/>
 			<channel id="energy-consumed" typeId="energyConsumed-channel"/>
+			<channel id="energy-consumed-last-hour" typeId="energyConsumedLastHour-channel"/>
 			<channel id="rssi" typeId="system.signal-strength"/>
 			<channel id="rssi-dbm" typeId="rssiDbm-channel"/>
 			<channel id="is-in-error" typeId="isInError-channel"/>
@@ -30,7 +31,7 @@
 		</channels>
 
 		<properties>
-			<property name="thingTypeVersion">2</property>
+			<property name="thingTypeVersion">3</property>
 		</properties>
 
 		<representation-property>unitId</representation-property>

@@ -44,4 +44,11 @@ public class MelCloudHomeTelemetryResponse {
         }
         return Optional.of(values.get(values.size() - 1));
     }
+
+    /**
+     * @return all samples of the first measure series in this response, or an empty list if there is none
+     */
+    public List<MelCloudHomeMeasureValue> getSamples() {
+        return measureData.isEmpty() ? List.of() : measureData.get(0).values;
+    }
 }

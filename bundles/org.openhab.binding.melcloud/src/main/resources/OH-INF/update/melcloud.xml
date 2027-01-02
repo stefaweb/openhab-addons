@@ -135,6 +135,12 @@
 				<type>melcloud:ataActualFanSpeed-channel</type>
 			</add-channel>
 		</instruction-set>
+
+		<instruction-set targetVersion="3">
+			<add-channel id="energy-consumed-last-hour">
+				<type>melcloud:energyConsumedLastHour-channel</type>
+			</add-channel>
+		</instruction-set>
 	</thing-type>
 
 </update:update-descriptions>

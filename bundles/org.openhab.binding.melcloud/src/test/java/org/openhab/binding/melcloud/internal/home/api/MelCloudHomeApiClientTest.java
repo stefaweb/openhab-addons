@@ -192,6 +192,32 @@ class MelCloudHomeApiClientTest {
     }
 
     @Test
+    void whenTheBucketOfAPreviousHourHasSecondsThenFetchLatestEnergyKwhReturnsEmpty() throws MelCloudCommException {
+        // Arrange: the format the endpoint really uses
+        mockGetResponse(energyResponse("interval_energy_consumed", previousHour() + ":00.000000000", "0.8"));
+        Instant now = Instant.now();
+
+        // Act & Assert
+        assertTrue(client.fetchLatestEnergyKwh(ACCESS_TOKEN, UNIT_ID, now.minus(2, ChronoUnit.HOURS), now,
+                MelCloudHomeApiClient.MEASURE_ATW_INTERVAL_ENERGY_CONSUMED).isEmpty());
+    }
+
+    @Test
+    void whenTheEnergyOfAnHourIsFetchedThenOnlyTheBucketOfThatHourIsUsed() throws MelCloudCommException {
+        // Arrange
+        mockGetResponse("{\"measureData\":[{\"type\":\"cumulativeEnergyConsumedSinceLastUpload\",\"values\":["
+                + "{\"time\":\"2027-01-02 06:00:00.000000000\",\"value\":\"1000.0\"},"
+                + "{\"time\":\"2027-01-02 07:00:00.000000000\",\"value\":\"900.0\"},"
+                + "{\"time\":\"2027-01-02 08:00:00.000000000\",\"value\":\"600.0\"}]}]}");
+
+        // Act & Assert
+        assertEquals(Optional.of(0.9), client.fetchEnergyKwhOfHour(ACCESS_TOKEN, UNIT_ID,
+                Instant.parse("2027-01-02T07:00:00Z"), MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED));
+        assertEquals(Optional.empty(), client.fetchEnergyKwhOfHour(ACCESS_TOKEN, UNIT_ID,
+                Instant.parse("2027-01-02T05:00:00Z"), MelCloudHomeApiClient.MEASURE_ATA_CUMULATIVE_ENERGY_CONSUMED));
+    }
+
+    @Test
     void whenTheBucketTimestampCannotBeParsedThenTheValueIsStillReturned() throws MelCloudCommException {
         // Arrange: a wire format change must not silently drop energy data
         mockGetResponse(energyResponse("interval_energy_consumed", "not-a-timestamp", "1.5"));
