@@ -71,6 +71,15 @@ public class MelCloudHomeAtaUnit {
                 .map(value -> FAN_SPEED_NUMERIC_TO_WORD.getOrDefault(value, value));
     }
 
+    /**
+     * @return the speed the fan is currently running at, as opposed to the requested {@link #getFanSpeed()}, which may
+     *         be {@code Auto}; {@code Off} while the fan is stopped
+     */
+    public Optional<String> getActualFanSpeed() {
+        return MelCloudHomeSettingsParser.findString(settings, "ActualFanSpeed")
+                .map(value -> "0".equals(value) ? "Off" : FAN_SPEED_NUMERIC_TO_WORD.getOrDefault(value, value));
+    }
+
     public Optional<String> getVaneVerticalDirection() {
         return MelCloudHomeSettingsParser.findString(settings, "VaneVerticalDirection")
                 .map(value -> VANE_VERTICAL_NUMERIC_TO_WORD.getOrDefault(value, value));

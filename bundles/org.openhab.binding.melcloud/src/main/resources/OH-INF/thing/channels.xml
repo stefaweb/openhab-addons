@@ -341,6 +341,26 @@
 		</state>
 	</channel-type>
 
+	<channel-type id="ataActualFanSpeed-channel" advanced="true">
+		<item-type>Number</item-type>
+		<label>Actual Fan Speed</label>
+		<description>Speed the fan is currently running at</description>
+		<tags>
+			<point>Status</point>
+			<property>Speed</property>
+		</tags>
+		<state readOnly="true">
+			<options>
+				<option value="0">Off</option>
+				<option value="1">1</option>
+				<option value="2">2</option>
+				<option value="3">3</option>
+				<option value="4">4</option>
+				<option value="5">5</option>
+			</options>
+		</state>
+	</channel-type>
+
 	<channel-type id="ataFanSpeed-channel">
 		<item-type>Number</item-type>
 		<label>Fan Speed</label>

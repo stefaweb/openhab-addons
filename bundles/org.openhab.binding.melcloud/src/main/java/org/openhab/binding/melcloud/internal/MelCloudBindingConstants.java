@@ -87,6 +87,7 @@ public class MelCloudBindingConstants {
     public static final String CHANNEL_HOME_OPERATION_MODE = "operation-mode";
     public static final String CHANNEL_HOME_SET_TEMPERATURE = "set-temperature";
     public static final String CHANNEL_HOME_FAN_SPEED = "fan-speed";
+    public static final String CHANNEL_HOME_ACTUAL_FAN_SPEED = "actual-fan-speed";
     public static final String CHANNEL_HOME_VANE_HORIZONTAL = "vane-horizontal";
     public static final String CHANNEL_HOME_VANE_VERTICAL = "vane-vertical";
     public static final String CHANNEL_HOME_ROOM_TEMPERATURE = "room-temperature";

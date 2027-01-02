@@ -17,6 +17,7 @@
 			<channel id="set-temperature" typeId="setTemperature-channel"/>
 			<channel id="room-temperature" typeId="system.indoor-temperature"/>
 			<channel id="fan-speed" typeId="ataFanSpeed-channel"/>
+			<channel id="actual-fan-speed" typeId="ataActualFanSpeed-channel"/>
 			<channel id="vane-horizontal" typeId="ataVaneHorizontal-channel"/>
 			<channel id="vane-vertical" typeId="ataVaneVertical-channel"/>
 			<channel id="outdoor-temperature" typeId="system.outdoor-temperature"/>
@@ -26,6 +27,10 @@
 			<channel id="error-code" typeId="errorCode-channel"/>
 			<channel id="in-standby-mode" typeId="inStandbyMode-channel"/>
 		</channels>
+
+		<properties>
+			<property name="thingTypeVersion">1</property>
+		</properties>
 
 		<representation-property>unitId</representation-property>
 

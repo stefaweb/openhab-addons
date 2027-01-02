@@ -123,4 +123,12 @@
 		</instruction-set>
 	</thing-type>
 
+	<thing-type uid="melcloud:ata-unit">
+		<instruction-set targetVersion="1">
+			<add-channel id="actual-fan-speed">
+				<type>melcloud:ataActualFanSpeed-channel</type>
+			</add-channel>
+		</instruction-set>
+	</thing-type>
+
 </update:update-descriptions>
