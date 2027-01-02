@@ -34,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeAuthException;
+import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeCredentialsException;
 
 /**
  * Unit tests for {@link MelCloudHomeAuthService}. The underlying {@link HttpClient} is mocked so each
@@ -150,7 +151,7 @@ class MelCloudHomeAuthServiceTest {
     }
 
     @Test
-    void whenCognitoRejectsCredentialsThenLoginThrowsAuthException() throws Exception {
+    void whenCognitoRejectsCredentialsThenLoginThrowsCredentialsException() throws Exception {
         // Arrange
         HttpResponse<String> parResponse = fakeResponse(201, "{\"request_uri\":\"urn:par:abc\"}", Map.of());
         HttpResponse<String> authorizeRedirect = fakeResponse(302, "", Map.of("Location", List.of(COGNITO_LOGIN_URL)));
@@ -165,7 +166,8 @@ class MelCloudHomeAuthServiceTest {
         MelCloudHomeAuthService authService = new MelCloudHomeAuthService(httpClient);
 
         // Act & Assert
-        assertThrows(MelCloudHomeAuthException.class, () -> authService.login("user@example.com", "wrong-password"));
+        assertThrows(MelCloudHomeCredentialsException.class,
+                () -> authService.login("user@example.com", "wrong-password"));
     }
 
     @Test

@@ -36,6 +36,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeAuthException;
+import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeCredentialsException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -107,8 +108,8 @@ public class MelCloudHomeAuthService {
      * @param username the MELCloud Home account email address
      * @param password the MELCloud Home account password; never logged
      * @return the resulting access/refresh token pair
-     * @throws MelCloudHomeAuthException if the login is rejected (e.g. invalid credentials) or the flow cannot be
-     *             completed
+     * @throws MelCloudHomeCredentialsException if the username or password is rejected
+     * @throws MelCloudHomeAuthException if the flow cannot be completed for another reason
      * @throws MelCloudCommException if a network/server error occurs
      * @throws IllegalArgumentException if {@code username} or {@code password} is blank
      */
@@ -228,7 +229,7 @@ public class MelCloudHomeAuthService {
         if (status == 200 && isCognitoLoginPage(loginPage.loginUrl())) {
             // Cognito re-rendered the same login page instead of redirecting onward — the standard shape of an
             // "incorrect username or password" response.
-            throw new MelCloudHomeAuthException("MELCloud Home login rejected: invalid username or password");
+            throw new MelCloudHomeCredentialsException("MELCloud Home login rejected: invalid username or password");
         }
 
         if (status >= 300 && status < 400) {
@@ -239,14 +240,16 @@ public class MelCloudHomeAuthService {
             }
             String resolvedLocation = resolveLocation(loginPage.loginUrl(), location);
             if (isCognitoLoginPage(resolvedLocation)) {
-                throw new MelCloudHomeAuthException("MELCloud Home login rejected: invalid username or password");
+                throw new MelCloudHomeCredentialsException(
+                        "MELCloud Home login rejected: invalid username or password");
             }
             return switch (followRedirectsToOutcome(resolvedLocation)) {
                 case AuthorizationCode authorizationCode -> authorizationCode.code();
                 // The pattern variable is required by switch syntax but unused in the arrow body — Java 21 has no
                 // unnamed-pattern syntax outside preview (JEP 443/456), so it cannot simply be omitted.
                 case CognitoLoginPage rejected -> // NOPMD - UnusedLocalVariable: binding required, see comment above
-                    throw new MelCloudHomeAuthException("MELCloud Home login rejected: invalid username or password");
+                    throw new MelCloudHomeCredentialsException(
+                            "MELCloud Home login rejected: invalid username or password");
             };
         }
 

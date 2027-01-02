@@ -32,6 +32,7 @@ import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.client.WebSocketClient;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudCommException;
 import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeAuthException;
+import org.openhab.binding.melcloud.internal.exceptions.MelCloudHomeCredentialsException;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeApiClient;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeAuthService;
 import org.openhab.binding.melcloud.internal.home.api.MelCloudHomeRequestPacer;
@@ -68,6 +69,10 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
 
     private static final long REFRESH_SAFETY_MARGIN_SECONDS = 60;
     private static final long RETRY_DELAY_SECONDS = 60;
+    private static final long REJECTED_LOGIN_RETRY_MAX_SECONDS = 3600;
+    /** Assumed when the server reports no usable lifetime, so the token is not renewed in a tight loop. */
+    private static final long DEFAULT_TOKEN_LIFETIME_SECONDS = 1800;
+    private static final long NO_AUTHENTICATION = -1;
     private static final long CONTEXT_POLL_INTERVAL_SECONDS = 60;
 
     /** Must be 4-20 characters, [a-zA-Z0-9-_] only, per {@link WebSocketFactory#createWebSocketClient(String)}. */
@@ -115,6 +120,9 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
      */
     private final AtomicLong initGeneration = new AtomicLong();
     private final AtomicInteger consecutivePollFailures = new AtomicInteger();
+    /** The {@link #initialize()} round an authentication is running for; guarded by {@link #authRoundLock}. */
+    private long authenticatingGeneration = NO_AUTHENTICATION;
+    private volatile long rejectedLoginRetryDelaySeconds = RETRY_DELAY_SECONDS;
 
     public MelCloudHomeAccountHandler(Bridge bridge, MelCloudHomeAuthService authService,
             MelCloudHomeApiClient apiClient, StorageService storageService, WebSocketFactory webSocketFactory) {
@@ -133,6 +141,8 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         synchronized (authRoundLock) {
             initGeneration.incrementAndGet();
         }
+        consecutivePollFailures.set(0);
+        rejectedLoginRetryDelaySeconds = RETRY_DELAY_SECONDS;
         config = getConfigAs(MelCloudHomeAccountConfig.class);
         storage = storageService.getStorage(thing.getUID().toString(), MelCloudHomeAuthState.class.getClassLoader());
 
@@ -257,11 +267,31 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         return !disposed && generation == initGeneration.get();
     }
 
+    /**
+     * Renews the access token, unless this is already in progress: the scheduled renewal and the one requested after
+     * failed polls may coincide, and using the same refresh token twice could invalidate the session.
+     */
     private void authenticate() {
-        long generation = initGeneration.get();
-        if (disposed) {
-            return;
+        long generation;
+        synchronized (authRoundLock) {
+            generation = initGeneration.get();
+            if (disposed || authenticatingGeneration == generation) {
+                return;
+            }
+            authenticatingGeneration = generation;
         }
+        try {
+            runAuthentication(generation);
+        } finally {
+            synchronized (authRoundLock) {
+                if (authenticatingGeneration == generation) {
+                    authenticatingGeneration = NO_AUTHENTICATION;
+                }
+            }
+        }
+    }
+
+    private void runAuthentication(long generation) {
         // Snapshot the round's credentials: a re-initialization may replace the config while this round is in flight,
         // and the account check as well as the persisted state must stay consistent with the round that logged in.
         MelCloudHomeAccountConfig roundConfig = config;
@@ -299,7 +329,7 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
                 // A transient failure says nothing about the refresh token; do not spend a full login on it.
                 logger.debug("MELCloud Home token refresh failed, will retry: {}", e.getMessage());
                 updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
-                scheduleRetry();
+                scheduleRetry(RETRY_DELAY_SECONDS);
                 return;
             }
         }
@@ -307,21 +337,31 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         try {
             onLoginSuccess(authService.login(roundConfig.username, roundConfig.password), generation,
                     roundConfig.username);
+        } catch (MelCloudHomeCredentialsException e) {
+            if (!isCurrentInit(generation)) {
+                return;
+            }
+            logger.debug("MELCloud Home credentials rejected: {}", e.getMessage());
+            accessToken = null;
+            cancelContextPoll();
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
         } catch (MelCloudHomeAuthException e) {
             if (!isCurrentInit(generation)) {
                 return;
             }
-            logger.debug("MELCloud Home login rejected: {}", e.getMessage());
-            accessToken = null;
-            cancelContextPoll();
-            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
+            // Not caused by the credentials, e.g. a blocked request or a changed login page.
+            long delaySeconds = rejectedLoginRetryDelaySeconds;
+            rejectedLoginRetryDelaySeconds = Math.min(delaySeconds * 2, REJECTED_LOGIN_RETRY_MAX_SECONDS);
+            logger.debug("MELCloud Home login could not be completed: {}", e.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            scheduleRetry(delaySeconds);
         } catch (MelCloudCommException e) {
             if (!isCurrentInit(generation)) {
                 return;
             }
             logger.debug("MELCloud Home login failed: {}", e.getMessage());
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
-            scheduleRetry();
+            scheduleRetry(RETRY_DELAY_SECONDS);
         }
     }
 
@@ -349,7 +389,12 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
                 logger.debug("Token response did not include a refresh token; nothing to persist");
             }
         }
-        updateStatus(ThingStatus.ONLINE);
+        rejectedLoginRetryDelaySeconds = RETRY_DELAY_SECONDS;
+        // A successful login does not prove that polling works again; if it was failing, the next successful poll
+        // brings the bridge back online.
+        if (consecutivePollFailures.get() < POLL_FAILURES_BEFORE_OFFLINE) {
+            updateStatus(ThingStatus.ONLINE);
+        }
         scheduleRefresh(tokenResponse.expiresIn);
         startContextPollIfNeeded();
         startRealtimeUpdatesIfNeeded();
@@ -365,6 +410,7 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
     void pollContext() {
         if (ataUnitListeners.isEmpty() && atwUnitListeners.isEmpty()) {
             logger.debug("No unit Things registered, skipping /context poll");
+            consecutivePollFailures.set(0);
             return;
         }
         requestPacer.schedule(this::doPollContext);
@@ -553,18 +599,19 @@ public class MelCloudHomeAccountHandler extends BaseBridgeHandler {
         if (disposed) {
             return;
         }
-        long delaySeconds = Math.max(0, expiresInSeconds - REFRESH_SAFETY_MARGIN_SECONDS);
+        long lifetimeSeconds = expiresInSeconds > 0 ? expiresInSeconds : DEFAULT_TOKEN_LIFETIME_SECONDS;
+        long delaySeconds = Math.max(RETRY_DELAY_SECONDS, lifetimeSeconds - REFRESH_SAFETY_MARGIN_SECONDS);
         logger.debug("Scheduling the next MELCloud Home token refresh in {}s", delaySeconds);
         refreshFuture = scheduler.schedule(this::authenticate, delaySeconds, TimeUnit.SECONDS);
     }
 
-    private void scheduleRetry() {
+    private void scheduleRetry(long delaySeconds) {
         cancelScheduledRefresh();
         if (disposed) {
             return;
         }
-        logger.debug("Scheduling a MELCloud Home login retry in {}s", RETRY_DELAY_SECONDS);
-        refreshFuture = scheduler.schedule(this::authenticate, RETRY_DELAY_SECONDS, TimeUnit.SECONDS);
+        logger.debug("Scheduling a MELCloud Home login retry in {}s", delaySeconds);
+        refreshFuture = scheduler.schedule(this::authenticate, delaySeconds, TimeUnit.SECONDS);
     }
 
     private void cancelScheduledRefresh() {
